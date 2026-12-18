@@ -1,0 +1,69 @@
+const eventService = require("../services/eventService");
+const asyncHandler = require("../utils/asyncHandler");
+
+const listEvents = asyncHandler(async (req, res) => {
+  res.json(
+    await eventService.listEvents({
+      user: req.user,
+      search: req.query.search,
+      format: req.query.format,
+      state: req.query.state,
+      deadlinesOnly: req.query.deadlinesOnly === "true",
+      sort: req.query.sort,
+      page: req.query.page,
+      limit: req.query.limit,
+    }),
+  );
+});
+
+const getPublicEventSummary = asyncHandler(async (_req, res) => {
+  res.json(await eventService.getPublicEventSummary());
+});
+
+const getEventStats = asyncHandler(async (req, res) => {
+  res.json({ stats: await eventService.getEventStats(req.user) });
+});
+
+const getEvent = asyncHandler(async (req, res) => {
+  res.json({ event: await eventService.getEvent(req.params.id, req.user) });
+});
+
+const createEvent = asyncHandler(async (req, res) => {
+  const event = await eventService.createEvent(req.body, req.user);
+  res.status(201).json({ event });
+});
+
+const updateEvent = asyncHandler(async (req, res) => {
+  const event = await eventService.updateEvent(req.params.id, req.body, req.user);
+  res.json({ event });
+});
+
+const deleteEvent = asyncHandler(async (req, res) => {
+  await eventService.deleteEvent(req.params.id, req.user);
+  res.status(204).end();
+});
+
+const publishEvent = asyncHandler(async (req, res) => {
+  res.json({ event: await eventService.publishEvent(req.params.id, req.user) });
+});
+
+const unpublishEvent = asyncHandler(async (req, res) => {
+  res.json({ event: await eventService.unpublishEvent(req.params.id, req.user) });
+});
+
+const cancelEvent = asyncHandler(async (req, res) => {
+  res.json({ event: await eventService.cancelEvent(req.params.id, req.user) });
+});
+
+module.exports = {
+  cancelEvent,
+  createEvent,
+  deleteEvent,
+  getEvent,
+  getEventStats,
+  getPublicEventSummary,
+  listEvents,
+  publishEvent,
+  unpublishEvent,
+  updateEvent,
+};
