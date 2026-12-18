@@ -1,16 +1,10 @@
 require("dotenv").config();
 
 const app = require("./src/app");
-const { validateEnv } = require("./src/config/env");
-const connectDatabase = require("./src/config/database");
-const migrateLegacyEvents = require("./src/services/eventMigrationService");
-const { ensureDefaultSettings } = require("./src/services/settingsService");
+const initializeRuntime = require("./src/config/initializeRuntime");
 
 async function startServer() {
-  validateEnv();
-  await connectDatabase();
-  await migrateLegacyEvents();
-  await ensureDefaultSettings();
+  await initializeRuntime();
 
   const port = Number(process.env.PORT) || 5000;
   const server = app.listen(port, () => {
@@ -33,7 +27,11 @@ async function startServer() {
   process.once("SIGTERM", () => shutdown("SIGTERM"));
 }
 
-startServer().catch((error) => {
-  console.error("Server startup failed:", error.message);
-  process.exitCode = 1;
-});
+if (process.env.VERCEL) {
+  module.exports = app;
+} else {
+  startServer().catch((error) => {
+    console.error("Server startup failed:", error.message);
+    process.exitCode = 1;
+  });
+}

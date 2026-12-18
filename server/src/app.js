@@ -2,6 +2,7 @@ const cors = require("cors");
 const cookieParser = require("cookie-parser");
 const express = require("express");
 const helmet = require("helmet");
+const initializeRuntime = require("./config/initializeRuntime");
 const authRoutes = require("./routes/authRoutes");
 const eventRoutes = require("./routes/eventRoutes");
 const settingsRoutes = require("./routes/settingsRoutes");
@@ -19,6 +20,11 @@ app.use(
     credentials: true,
   }),
 );
+if (process.env.VERCEL) {
+  app.use((req, res, next) => {
+    initializeRuntime().then(() => next(), next);
+  });
+}
 app.use(cookieParser());
 app.use(express.json({ limit: "1mb" }));
 app.use(requireObjectBody);
