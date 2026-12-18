@@ -55,20 +55,17 @@ its Root Directory to the corresponding folder:
 | Frontend | `client` | `client/vercel.json` builds to `dist` and supplies the SPA fallback |
 | Backend | `server` | Express entry point is `server/index.js`; `server/vercel.json` sets a 30-second function limit |
 
-Use custom domains under the same registered domain, for example
-`https://festival.example.com` for the frontend and
-`https://api.example.com` for the API. Although these are separate origins, they
-are same-site subdomains, which is important for the production
-`SameSite=Strict` session cookie. Separate unrelated `vercel.app` domains may
-prevent sign-in cookies from working in browsers. Keep both domains on HTTPS.
+No custom domain is required. Vercel assigns each project a `vercel.app`
+domain. Since the frontend and backend domains are different sites, the
+frontend Vercel project proxies `/api/*` to the backend using the first rewrite
+in `client/vercel.json`. The browser continues to call the frontend's own
+`/api` path, keeping the strict session cookie on the frontend origin.
 
 ### Deploy the frontend
 
 1. Import the repository into Vercel and set **Root Directory** to `client`.
-2. Set the Production environment variable
-   `VITE_API_BASE_URL=https://api.example.com/api`, replacing the example API
-   hostname with the one assigned to your backend.
-3. Assign the frontend domain, such as `festival.example.com`, and deploy.
+2. Keep `VITE_API_BASE_URL` unset or set it to `/api`.
+3. Deploy and note the frontend's Production domain.
 
 The `VITE_API_BASE_URL` value is public client configuration, not a secret. Do
 not put database credentials, tokens, or other server secrets in any `VITE_`
@@ -78,11 +75,16 @@ variable.
 
 1. Create a second Vercel project from the same repository and set **Root
    Directory** to `server`.
-2. Assign the API domain, such as `api.example.com`.
-3. Set the backend environment variables below in Vercel's Environment
-   Variables settings. Set `CLIENT_URL` to the exact frontend origin, such as
-   `https://festival.example.com`.
-4. Deploy and check `https://api.example.com/api/health`. It should return
+2. Set the backend environment variables below. Set `CLIENT_URL` to the exact
+   frontend Production origin, such as `https://festival-client.vercel.app`.
+3. Deploy and note the backend Production domain, such as
+   `https://festival-backend.vercel.app`.
+4. Update the API rewrite destination in `client/vercel.json` to
+   `https://<backend-project>.vercel.app/api/:path*`, keeping the API rewrite
+   before the SPA fallback. Commit and push that change to trigger a frontend
+   redeploy.
+5. Check both `https://<backend-project>.vercel.app/api/health` and
+   `https://<frontend-project>.vercel.app/api/health`. They should return
    `200` with `"database": "connected"`.
 
 The first request in a warm backend function connects to MongoDB, applies the
@@ -104,7 +106,9 @@ Do not use demo seed credentials in production.
 
 Production startup rejects a non-HTTPS `CLIENT_URL`. Authentication cookies
 are HttpOnly, SameSite Strict, and Secure in production. The API allows
-credentialed requests only from the configured `CLIENT_URL`.
+credentialed requests only from the configured `CLIENT_URL`. Keep
+`CLIENT_URL` set to the frontend domain; Vercel's rewrite proxies API responses
+through that frontend origin so browser session cookies remain first-party.
 
 ### MongoDB Atlas
 
