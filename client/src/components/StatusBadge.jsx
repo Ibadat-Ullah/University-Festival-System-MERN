@@ -3,6 +3,10 @@ const stateClasses = {
   Open: 'bg-emerald-50 text-emerald-800 ring-emerald-200',
   Closed: 'bg-slate-100 text-slate-600 ring-slate-200',
   Draft: 'bg-amber-50 text-amber-800 ring-amber-200',
+  confirmed: 'bg-emerald-50 text-emerald-800 ring-emerald-200',
+  waitlisted: 'bg-amber-50 text-amber-800 ring-amber-200',
+  withdrawn: 'bg-slate-100 text-slate-600 ring-slate-200',
+  expired: 'bg-rose-50 text-rose-800 ring-rose-200',
 }
 
 function StatusBadge({ state }) {

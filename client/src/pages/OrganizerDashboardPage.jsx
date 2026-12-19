@@ -86,6 +86,15 @@ function OrganizerDashboardPage() {
             Save a draft first, then publish when its schedule is ready.
           </p>
         </div>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5">
+          <div>
+            <h2 className="font-bold text-navy-950">Enrollment and waiting lists</h2>
+            <p className="mt-1 text-sm text-slate-600">Inspect capacity, ordered claims, rosters, and allowance blockers for your events.</p>
+          </div>
+          <Link className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold text-navy-900 hover:bg-slate-50" to="/manage/enrollment">
+            Review enrollment
+          </Link>
+        </div>
         <Link
           className="mt-4 inline-flex items-center gap-2 rounded-lg bg-teal-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-700 sm:mt-0"
           to="/manage/events?create=1"

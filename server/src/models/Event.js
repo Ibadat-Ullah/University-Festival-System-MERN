@@ -3,6 +3,10 @@ const { isMinuteAligned } = require("../utils/festivalTime");
 
 const eventSchema = new mongoose.Schema(
   {
+    registrationLockVersion: {
+      type: Number,
+      select: false,
+    },
     eventCode: {
       type: String,
       required: true,

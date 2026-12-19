@@ -5,7 +5,11 @@ const helmet = require("helmet");
 const initializeRuntime = require("./config/initializeRuntime");
 const authRoutes = require("./routes/authRoutes");
 const eventRoutes = require("./routes/eventRoutes");
+const entryRoutes = require("./routes/entryRoutes");
+const notificationRoutes = require("./routes/notificationRoutes");
 const settingsRoutes = require("./routes/settingsRoutes");
+const teamRoutes = require("./routes/teamRoutes");
+const teamInvitationRoutes = require("./routes/teamInvitationRoutes");
 const userRoutes = require("./routes/userRoutes");
 const { errorHandler } = require("./middleware/errorHandler");
 const { notFound } = require("./middleware/notFound");
@@ -41,6 +45,10 @@ app.get("/api/health", (req, res) => {
 
 app.use("/api/auth", authRoutes);
 app.use("/api/events", eventRoutes);
+app.use("/api/entries", entryRoutes);
+app.use("/api/notifications", notificationRoutes);
+app.use("/api/teams", teamRoutes);
+app.use("/api/team-invitations", teamInvitationRoutes);
 app.use("/api/settings", settingsRoutes);
 app.use("/api/users", userRoutes);
 app.use(notFound);

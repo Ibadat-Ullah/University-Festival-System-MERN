@@ -9,14 +9,19 @@ const Event = require("../src/models/Event");
 const FestivalSettings = require("../src/models/FestivalSettings");
 const User = require("../src/models/User");
 const authService = require("../src/services/authService");
+const festivalLifecycleService = require("../src/services/festivalLifecycleService");
 const { startOfKarachiDay } = require("../src/utils/festivalTime");
 
+const originalTransaction = mongoose.connection.transaction;
+const originalAdvanceFestivalClock =
+  festivalLifecycleService.advanceFestivalClock;
 const originals = {
   eventCountDocuments: Event.countDocuments,
   eventCreate: Event.create,
   eventExists: Event.exists,
   eventFind: Event.find,
   eventFindById: Event.findById,
+  settingsFindOne: FestivalSettings.findOne,
   settingsFindOneAndUpdate: FestivalSettings.findOneAndUpdate,
   userFindById: User.findById,
 };
@@ -111,6 +116,9 @@ function compareDocuments(left, right, sort) {
 function makeEventQuery(resolve) {
   const options = { skip: 0, limit: Infinity, sort: null };
   const query = {
+    session() {
+      return query;
+    },
     populate() {
       return query;
     },
@@ -319,6 +327,17 @@ test.before(async () => {
   });
   accounts.push(organizer, otherOrganizer, participant, judge, admin);
   settings.save = async () => settings;
+  mongoose.connection.transaction = (operation) =>
+    operation({ inTransaction: () => true });
+  festivalLifecycleService.advanceFestivalClock = async (
+    _previousClock,
+    nextClock,
+  ) => {
+    settings.festivalClock = nextClock;
+    return settings;
+  };
+  FestivalSettings.findOne = () =>
+    makeUserQuery(() => settings);
   createSeedEvents();
 
   User.findById = (id) =>
@@ -333,6 +352,11 @@ test.before(async () => {
     }
     if (filter.datesLockedAt === null && settings.datesLockedAt) return null;
     settings.set(update.$set || {});
+    if (update.$inc?.registrationLockVersion) {
+      settings.registrationLockVersion =
+        (settings.registrationLockVersion || 0) +
+        update.$inc.registrationLockVersion;
+    }
     await settings.validate();
     return settings;
   };
@@ -363,11 +387,18 @@ test.after(async () => {
   Event.find = originals.eventFind;
   Event.findById = originals.eventFindById;
   FestivalSettings.findOneAndUpdate = originals.settingsFindOneAndUpdate;
+  FestivalSettings.findOne = originals.settingsFindOne;
   User.findById = originals.userFindById;
+  festivalLifecycleService.advanceFestivalClock =
+    originalAdvanceFestivalClock;
+  mongoose.connection.transaction = originalTransaction;
 });
 
 function makeUserQuery(resolve) {
   const query = {
+    session() {
+      return query;
+    },
     populate() {
       return query;
     },

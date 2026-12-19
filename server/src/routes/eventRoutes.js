@@ -12,7 +12,21 @@ router.get(
 );
 router.get("/summary", eventController.getPublicEventSummary);
 router.get("/", eventController.listEvents);
+router.get(
+  "/:id/registration-summary",
+  eventController.getRegistrationSummary,
+);
+router.get(
+  "/:id/entries",
+  requireRoles("organizer"),
+  eventController.getOwnedEventEntries,
+);
 router.get("/:id", eventController.getEvent);
+router.post(
+  "/:id/entries",
+  requireRoles("participant"),
+  eventController.registerEntry,
+);
 router.post("/", requireRoles("organizer"), eventController.createEvent);
 router.patch(
   "/:id",

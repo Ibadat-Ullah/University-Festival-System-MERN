@@ -28,6 +28,10 @@
 
 # Festival Platform
 
+Test account credentials are shared separately and must not be stored in this
+repository. Configure dedicated test accounts in the deployed database before
+sharing access.
+
 Festival Platform is a MERN event-management application with a Vite/React
 client and an Express/Mongoose API. It supports participants, organizers,
 administrators, and judges; the festival clock and event schedules use

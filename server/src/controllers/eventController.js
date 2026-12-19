@@ -1,4 +1,6 @@
 const eventService = require("../services/eventService");
+const entryService = require("../services/entryService");
+const registrationService = require("../services/registrationService");
 const asyncHandler = require("../utils/asyncHandler");
 
 const listEvents = asyncHandler(async (req, res) => {
@@ -26,6 +28,36 @@ const getEventStats = asyncHandler(async (req, res) => {
 
 const getEvent = asyncHandler(async (req, res) => {
   res.json({ event: await eventService.getEvent(req.params.id, req.user) });
+});
+
+const registerEntry = asyncHandler(async (req, res) => {
+  const entry = await registrationService.registerEntry(
+    req.params.id,
+    req.body,
+    req.user,
+  );
+  res.status(201).json({ entry });
+});
+
+const withdrawEntry = asyncHandler(async (req, res) => {
+  const entry = await entryService.withdrawEntry(
+    req.params.entryId,
+    req.body,
+    req.user,
+  );
+  res.json({ entry });
+});
+
+const getMyEntries = asyncHandler(async (req, res) => {
+  res.json(await entryService.getMyEntries(req.user));
+});
+
+const getOwnedEventEntries = asyncHandler(async (req, res) => {
+  res.json(await entryService.getOwnedEventEntries(req.params.id, req.user));
+});
+
+const getRegistrationSummary = asyncHandler(async (req, res) => {
+  res.json(await entryService.getRegistrationSummary(req.params.id));
 });
 
 const createEvent = asyncHandler(async (req, res) => {
@@ -61,9 +93,14 @@ module.exports = {
   deleteEvent,
   getEvent,
   getEventStats,
+  getMyEntries,
+  getOwnedEventEntries,
   getPublicEventSummary,
   listEvents,
+  getRegistrationSummary,
   publishEvent,
+  registerEntry,
   unpublishEvent,
   updateEvent,
+  withdrawEntry,
 };

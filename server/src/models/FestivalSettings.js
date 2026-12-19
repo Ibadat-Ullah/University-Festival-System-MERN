@@ -8,6 +8,10 @@ const {
 
 const festivalSettingsSchema = new mongoose.Schema(
   {
+    registrationLockVersion: {
+      type: Number,
+      select: false,
+    },
     key: {
       type: String,
       required: true,

@@ -10,21 +10,64 @@ import {
   UserRound,
 } from 'lucide-react'
 import { Link, NavLink, Outlet } from 'react-router-dom'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import useAuth from '../contexts/useAuth.js'
+import { fetchNotifications } from '../services/task2.js'
 
 function AppLayout() {
   const { user, logout, sessionError } = useAuth()
+  const location = useLocation()
   const [logoutError, setLogoutError] = useState('')
+  const [unreadCount, setUnreadCount] = useState(0)
+  const [notificationError, setNotificationError] = useState('')
   const isManager = user?.role === 'organizer'
+  useEffect(() => {
+    let active = true
+    async function refreshUnreadCount() {
+      try {
+        const result = await fetchNotifications({ limit: 1 })
+        if (active) {
+          setUnreadCount(result.unreadCount)
+          setNotificationError('')
+        }
+      } catch (requestError) {
+        if (active) {
+          setNotificationError(
+            requestError.response?.data?.error?.message ||
+              'Unable to refresh your unread notification count.',
+          )
+        }
+      }
+    }
+    if (user?.role === 'participant') {
+      refreshUnreadCount()
+    }
+    function handleNotificationUpdate() {
+      if (user?.role === 'participant') refreshUnreadCount()
+    }
+    window.addEventListener('festival-notifications-updated', handleNotificationUpdate)
+    return () => {
+      active = false
+      window.removeEventListener('festival-notifications-updated', handleNotificationUpdate)
+    }
+  }, [location.pathname, user?.role])
   const navigation = [
     { to: '/', label: 'Home', icon: LayoutDashboard, end: true },
     { to: '/events', label: 'Events', icon: CalendarDays },
     ...(user?.role === 'participant'
-      ? [{ to: '/profile', label: 'My profile', icon: UserRound }]
+      ? [
+          { to: '/my-entries', label: 'My registrations', icon: Ticket },
+          { to: '/my-teams', label: 'My teams', icon: Users },
+          { to: '/notifications', label: 'Notifications', icon: ClipboardList, badge: unreadCount },
+          { to: '/profile', label: 'My profile', icon: UserRound },
+        ]
       : []),
     ...(isManager
-      ? [{ to: '/manage/events', label: 'Manage events', icon: ClipboardList }]
+      ? [
+          { to: '/manage/events', label: 'Manage events', icon: ClipboardList },
+          { to: '/manage/enrollment', label: 'Enrollment', icon: Users },
+        ]
       : []),
     ...(user?.role === 'admin'
       ? [
@@ -64,7 +107,7 @@ function AppLayout() {
           aria-label="Main navigation"
           className="-mx-1 flex gap-1 overflow-x-auto pb-2 md:mx-0 md:flex-col md:overflow-visible md:pb-0"
         >
-          {navigation.map(({ to, label, icon: Icon, end }) => (
+          {navigation.map(({ to, label, icon: Icon, end, badge }) => (
             <NavLink
               className={({ isActive }) =>
                 `flex shrink-0 items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
@@ -78,7 +121,12 @@ function AppLayout() {
               to={to}
             >
               <Icon size={18} aria-hidden="true" />
-              {label}
+              <span>{label}</span>
+              {badge > 0 && (
+                <span className="ml-auto rounded-full bg-teal-500 px-2 py-0.5 text-[10px] font-bold text-navy-950">
+                  {badge > 99 ? '99+' : badge}
+                </span>
+              )}
             </NavLink>
           ))}
         </nav>
@@ -118,12 +166,12 @@ function AppLayout() {
       </aside>
       <main className="min-w-0 flex-1 px-4 py-7 sm:px-6 md:px-10 md:py-10">
         <div className="mx-auto max-w-7xl">
-          {(sessionError || logoutError) && (
+          {(sessionError || logoutError || (user?.role === 'participant' && notificationError)) && (
             <p
               className="mb-5 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
               role="alert"
             >
-              {logoutError || sessionError}
+              {logoutError || sessionError || notificationError}
             </p>
           )}
           <Outlet />

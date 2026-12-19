@@ -1,39 +1,145 @@
 import { useEffect, useState } from 'react'
 import { ArrowLeft, CalendarDays, MapPin, Users } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
+import Button from '../components/Button.jsx'
 import Card from '../components/Card.jsx'
 import PageHeader from '../components/PageHeader.jsx'
 import StatusBadge from '../components/StatusBadge.jsx'
+import useAuth from '../contexts/useAuth.js'
 import { fetchEvent } from '../services/events.js'
+import {
+  fetchMyEntries,
+  fetchMyTeams,
+  fetchRegistrationSummary,
+  registerForEvent,
+  submitTeamEntry,
+  withdrawEntry,
+} from '../services/task2.js'
 import { formatKarachiDate } from '../utils/karachiTime.js'
 
 function EventDetailsPage() {
   const { eventId } = useParams()
+  const { user } = useAuth()
   const [event, setEvent] = useState(null)
+  const [registrationSummary, setRegistrationSummary] = useState(null)
+  const [myEntries, setMyEntries] = useState([])
+  const [myTeams, setMyTeams] = useState([])
+  const [remainingAllowance, setRemainingAllowance] = useState(null)
+  const [selectedTeam, setSelectedTeam] = useState('')
+  const [actionBusy, setActionBusy] = useState(false)
+  const [actionMessage, setActionMessage] = useState('')
+  const [actionError, setActionError] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
   useEffect(() => {
     let active = true
-    fetchEvent(eventId)
-      .then((result) => {
-        if (active) setEvent(result)
-      })
-      .catch((requestError) => {
+    async function loadDetails() {
+      try {
+        const eventResult = await fetchEvent(eventId)
+        const [summary, entriesResult, teamsResult] = await Promise.all([
+          eventResult.status === 'published'
+            ? fetchRegistrationSummary(eventId)
+            : Promise.resolve(null),
+          user?.role === 'participant' ? fetchMyEntries() : Promise.resolve(null),
+          user?.role === 'participant' ? fetchMyTeams() : Promise.resolve([]),
+        ])
+        if (!active) return
+        setEvent(eventResult)
+        setRegistrationSummary(summary)
+        setMyEntries(entriesResult?.entries || [])
+        setRemainingAllowance(entriesResult?.remainingAllowance ?? null)
+        setMyTeams(teamsResult || [])
+      } catch (requestError) {
         if (active) {
           setError(
             requestError.response?.data?.error?.message ||
-              'Unable to load this event.',
+              'Unable to load event and registration details.',
           )
         }
-      })
-      .finally(() => {
+      } finally {
         if (active) setLoading(false)
-      })
+      }
+    }
+    loadDetails()
     return () => {
       active = false
     }
-  }, [eventId])
+  }, [eventId, user?.role])
+
+  const existingEntry = myEntries.find(
+    (entry) =>
+      String(entry.event) === String(eventId) &&
+      ['confirmed', 'waitlisted'].includes(entry.status) &&
+      (entry.roster || []).some(
+        (member) => String(member.participant) === String(user?._id || user?.id),
+      ),
+  )
+  const matchingTeams = myTeams.filter(
+    (team) => String(team.event) === String(eventId),
+  )
+  const canWithdrawExistingEntry = existingEntry && (
+    existingEntry.entrantType === 'individual'
+      ? String(existingEntry.roster?.[0]?.participant) === String(user?._id || user?.id)
+      : String(existingEntry.captain) === String(user?._id || user?.id)
+  )
+
+  async function handleRegister() {
+    setActionBusy(true)
+    setActionError('')
+    setActionMessage('')
+    try {
+      if (event.format === 'Workshop') {
+        await registerForEvent(eventId)
+      } else {
+        await submitTeamEntry(eventId, selectedTeam)
+      }
+      const [summary, entriesResult, teamsResult] = await Promise.all([
+        fetchRegistrationSummary(eventId),
+        fetchMyEntries(),
+        fetchMyTeams(),
+      ])
+      setRegistrationSummary(summary)
+      setMyEntries(entriesResult.entries)
+      setRemainingAllowance(entriesResult.remainingAllowance)
+      setMyTeams(teamsResult)
+      setActionMessage('Your registration has been submitted.')
+    } catch (requestError) {
+      setActionError(
+        requestError.response?.data?.error?.message ||
+          'Unable to submit your registration.',
+      )
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  async function handleWithdraw() {
+    if (!existingEntry || !window.confirm(`Withdraw your entry for ${event.eventCode}?`)) return
+    setActionBusy(true)
+    setActionError('')
+    setActionMessage('')
+    try {
+      await withdrawEntry(existingEntry._id)
+      const [summary, entriesResult, teamsResult] = await Promise.all([
+        fetchRegistrationSummary(eventId),
+        fetchMyEntries(),
+        fetchMyTeams(),
+      ])
+      setRegistrationSummary(summary)
+      setMyEntries(entriesResult.entries)
+      setRemainingAllowance(entriesResult.remainingAllowance)
+      setMyTeams(teamsResult)
+      setActionMessage('Your entry was withdrawn.')
+    } catch (requestError) {
+      setActionError(
+        requestError.response?.data?.error?.message ||
+          'Unable to withdraw your entry.',
+      )
+    } finally {
+      setActionBusy(false)
+    }
+  }
 
   if (loading) {
     return (
@@ -129,6 +235,88 @@ function EventDetailsPage() {
           )}
         </Card>
       </div>
+      {registrationSummary && (
+        <Card className="mt-5 p-6">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-bold text-navy-950">Registration availability</h2>
+              <p className="mt-1 text-sm text-slate-600">
+                {registrationSummary.registrationStatus === 'open'
+                  ? 'Registration is open according to the festival clock.'
+                  : registrationSummary.registrationStatus === 'upcoming'
+                    ? 'Registration has not opened yet.'
+                    : 'Registration has closed.'}
+              </p>
+            </div>
+            <StatusBadge state={{ upcoming: 'Upcoming', open: 'Open', closed: 'Closed' }[registrationSummary.registrationStatus]} />
+          </div>
+          <dl className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
+            <div><dt className="text-xs uppercase text-slate-500">Capacity</dt><dd className="mt-1 font-bold text-navy-950">{registrationSummary.capacity}</dd></div>
+            <div><dt className="text-xs uppercase text-slate-500">Occupancy</dt><dd className="mt-1 font-bold text-navy-950">{registrationSummary.occupancy}</dd></div>
+            <div><dt className="text-xs uppercase text-slate-500">Vacancies</dt><dd className="mt-1 font-bold text-navy-950">{registrationSummary.vacancies}</dd></div>
+            <div><dt className="text-xs uppercase text-slate-500">Waiting list</dt><dd className="mt-1 font-bold text-navy-950">{registrationSummary.queueSize}</dd></div>
+          </dl>
+          {user?.role === 'participant' && (
+            <div className="mt-5 border-t border-slate-100 pt-5">
+              {actionError && <p className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800" role="alert">{actionError}</p>}
+              {actionMessage && <p className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800" role="status">{actionMessage}</p>}
+              {existingEntry ? (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-sm text-slate-700">
+                    Your entry is <strong>{existingEntry.status}</strong>.
+                    {remainingAllowance !== null && <> Remaining festival allowance: <strong>{remainingAllowance}</strong>.</>}
+                  </p>
+                  {canWithdrawExistingEntry && registrationSummary.registrationOpen && (
+                    <Button disabled={actionBusy} onClick={handleWithdraw} variant="danger">
+                      {actionBusy ? 'Updating…' : 'Withdraw entry'}
+                    </Button>
+                  )}
+                </div>
+              ) : registrationSummary.registrationOpen ? (
+                event.format === 'Workshop' ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-sm text-slate-600">
+                      Remaining festival allowance: <strong>{remainingAllowance ?? '—'}</strong>
+                    </p>
+                    <Button disabled={actionBusy} onClick={handleRegister}>
+                      {actionBusy ? 'Submitting…' : 'Register for workshop'}
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                    <label className="block flex-1 text-sm font-medium text-slate-700">
+                      Team to enter
+                      <select
+                        className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5"
+                        onChange={(selection) => setSelectedTeam(selection.target.value)}
+                        value={selectedTeam}
+                      >
+                        <option value="">Select an eligible team</option>
+                        {matchingTeams.filter((team) => String(team.captain) === String(user?._id || user?.id) && team.members.length >= 2 && !team.rosterLocked).map((team) => (
+                          <option key={team._id} value={team._id}>{team.name} · {team.members.length} members</option>
+                        ))}
+                      </select>
+                    </label>
+                    <Button disabled={!selectedTeam || actionBusy} onClick={handleRegister}>
+                      {actionBusy ? 'Submitting…' : 'Submit team entry'}
+                    </Button>
+                    <Link className="pb-2 text-sm font-semibold text-teal-700" to={`/my-teams?eventId=${eventId}`}>
+                      Create or manage team
+                    </Link>
+                  </div>
+                )
+              ) : (
+                <p className="text-sm text-slate-600">This event is not accepting registrations now.</p>
+              )}
+              {event.format === 'Competition' && registrationSummary.registrationOpen && !matchingTeams.length && (
+                <p className="mt-3 text-sm text-slate-600">
+                  Create a team before entering this competition. <Link className="font-semibold text-teal-700" to={`/my-teams?eventId=${eventId}`}>Manage teams</Link>
+                </p>
+              )}
+            </div>
+          )}
+        </Card>
+      )}
     </section>
   )
 }

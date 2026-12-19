@@ -1,6 +1,8 @@
+const mongoose = require("mongoose");
 const Event = require("../models/Event");
 const FestivalSettings = require("../models/FestivalSettings");
 const ApiError = require("../utils/ApiError");
+const festivalLifecycleService = require("./festivalLifecycleService");
 const {
   addDays,
   getFestivalWindow,
@@ -89,6 +91,37 @@ async function updateSettings(input, user) {
       festivalClock: settings.festivalClock,
     };
     if (dateChange) filter.datesLockedAt = null;
+    if (clockChanged && settings.festivalClock) {
+      const { festivalClock: nextClock, ...otherValues } = values;
+      return mongoose.connection.transaction(async (session) => {
+        const locked = await FestivalSettings.findOneAndUpdate(
+          filter,
+          {
+            $set: otherValues,
+            $inc: { registrationLockVersion: 1 },
+          },
+          {
+            new: true,
+            runValidators: true,
+            session,
+            timestamps: false,
+          },
+        );
+        if (!locked) {
+          throw new ApiError(
+            409,
+            "Festival settings changed concurrently; reload and retry",
+          );
+        }
+        return festivalLifecycleService.advanceFestivalClock(
+          settings.festivalClock,
+          nextClock,
+          user.id,
+          session,
+        );
+      });
+    }
+
     const updated = await FestivalSettings.findOneAndUpdate(
       filter,
       { $set: { ...values, updatedBy: user.id } },
@@ -123,35 +156,46 @@ async function advanceClock(input, user) {
     throw new ApiError(400, "Select a later festival date and time");
   }
 
-  const settings = await ensureDefaultSettings();
-  if (!settings.festivalStartDate || !settings.festivalClock) {
-    throw new ApiError(409, "Configure festival dates before advancing the clock");
-  }
-
-  let nextClock;
-  if (hasMinutes) {
-    if (!Number.isSafeInteger(input.minutes) || input.minutes < 1) {
-      throw new ApiError(400, "Clock advancement must be a positive whole number of minutes");
-    }
-    nextClock = new Date(
-      settings.festivalClock.getTime() + input.minutes * 60 * 1000,
+  await ensureDefaultSettings();
+  return mongoose.connection.transaction(async (session) => {
+    const settings = await FestivalSettings.findOne({ key: "default" }).session(
+      session,
     );
-  } else {
-    nextClock = parseClockTimestamp(input.festivalClock);
-  }
-  if (nextClock <= settings.festivalClock) {
-    throw new ApiError(400, "Festival clock must advance to a later date and time");
-  }
+    if (!settings?.festivalStartDate || !settings.festivalClock) {
+      throw new ApiError(409, "Configure festival dates before advancing the clock");
+    }
 
-  const updated = await FestivalSettings.findOneAndUpdate(
-    { _id: settings.id, festivalClock: settings.festivalClock },
-    { $set: { festivalClock: nextClock, updatedBy: user.id } },
-    { new: true, runValidators: true },
-  );
-  if (!updated) {
-    throw new ApiError(409, "Festival clock changed concurrently; reload and retry");
-  }
-  return updated;
+    let nextClock;
+    if (hasMinutes) {
+      if (!Number.isSafeInteger(input.minutes) || input.minutes < 1) {
+        throw new ApiError(400, "Clock advancement must be a positive whole number of minutes");
+      }
+      nextClock = new Date(
+        settings.festivalClock.getTime() + input.minutes * 60 * 1000,
+      );
+    } else {
+      nextClock = parseClockTimestamp(input.festivalClock);
+    }
+    if (nextClock <= settings.festivalClock) {
+      throw new ApiError(400, "Festival clock must advance to a later date and time");
+    }
+
+    const locked = await FestivalSettings.findOneAndUpdate(
+      { _id: settings._id, festivalClock: settings.festivalClock },
+      { $inc: { registrationLockVersion: 1 } },
+      { new: true, session, timestamps: false },
+    );
+    if (!locked) {
+      throw new ApiError(409, "Festival clock changed concurrently; reload and retry");
+    }
+
+    return festivalLifecycleService.advanceFestivalClock(
+      settings.festivalClock,
+      nextClock,
+      user.id,
+      session,
+    );
+  });
 }
 
 async function lockDatesAfterPublication(settingsId) {

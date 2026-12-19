@@ -3,13 +3,37 @@ const mongoose = require("mongoose");
 const test = require("node:test");
 const Event = require("../src/models/Event");
 const FestivalSettings = require("../src/models/FestivalSettings");
+const TeamInvitation = require("../src/models/TeamInvitation");
+const EventEntry = require("../src/models/EventEntry");
+const Notification = require("../src/models/Notification");
+const User = require("../src/models/User");
 const settingsService = require("../src/services/settingsService");
 
 const originalFindOneAndUpdate = FestivalSettings.findOneAndUpdate;
+const originalFindOne = FestivalSettings.findOne;
+const originalFindById = FestivalSettings.findById;
+const originalSettingsUpdateOne = FestivalSettings.updateOne;
+const originalTransaction = mongoose.connection.transaction;
 const originalEventFind = Event.find;
+const originalEntryFind = EventEntry.find;
+const originalInvitationFind = TeamInvitation.find;
 let settings;
 let matchingEvents;
 let forceClockConflict;
+let closingEvents;
+let clockBoundaries;
+
+function query(value) {
+  const result = {
+    select: async () => value,
+    session: () => result,
+    sort: () => result,
+    then(resolve, reject) {
+      return Promise.resolve(value).then(resolve, reject);
+    },
+  };
+  return result;
+}
 
 test.beforeEach(() => {
   settings = new FestivalSettings({
@@ -21,22 +45,52 @@ test.beforeEach(() => {
   });
   settings.save = async () => settings;
   matchingEvents = [];
+  closingEvents = [];
+  clockBoundaries = [];
   forceClockConflict = false;
 
   FestivalSettings.findOneAndUpdate = async (filter, update) => {
     if (filter.key === "default") return settings;
     if (forceClockConflict) return null;
-    settings.set(update.$set);
+    if (update.$inc) {
+      settings.registrationLockVersion =
+        (settings.registrationLockVersion || 0) +
+        update.$inc.registrationLockVersion;
+    }
+    if (update.$set) {
+      if (filter.festivalClock && update.$set.festivalClock) {
+        clockBoundaries.push(update.$set.festivalClock);
+      }
+      settings.set(update.$set);
+    }
     return settings;
   };
-  Event.find = () => ({
-    select: async () => matchingEvents,
-  });
+  FestivalSettings.findOne = () => query(settings);
+  FestivalSettings.findById = () => query(settings);
+  Event.find = (filter) =>
+    query(
+      filter?.startsAt
+        ? []
+        : filter?.endsAt?.$lte
+          ? closingEvents
+          : matchingEvents,
+    );
+  EventEntry.find = () => query([]);
+  TeamInvitation.find = () => query([]);
+  FestivalSettings.updateOne = async () => ({ matchedCount: 1 });
+  mongoose.connection.transaction = (work) =>
+    Promise.resolve().then(() => work({ inTransaction: () => true }));
 });
 
 test.after(() => {
   FestivalSettings.findOneAndUpdate = originalFindOneAndUpdate;
+  FestivalSettings.findOne = originalFindOne;
+  FestivalSettings.findById = originalFindById;
+  FestivalSettings.updateOne = originalSettingsUpdateOne;
+  mongoose.connection.transaction = originalTransaction;
   Event.find = originalEventFind;
+  EventEntry.find = originalEntryFind;
+  TeamInvitation.find = originalInvitationFind;
 });
 
 test("admin clock advances by whole minutes and rejects non-forward updates", async () => {
@@ -70,6 +124,29 @@ test("clock refuses concurrent updates rather than overwriting them", async () =
     settingsService.advanceClock({ minutes: 1 }, { id: new mongoose.Types.ObjectId() }),
     (error) => error.statusCode === 409,
   );
+});
+
+test("clock advancement processes all crossed closing times in chronological order", async () => {
+  settings.festivalClock = new Date("2027-06-30T19:00:00.000Z");
+  closingEvents = [
+    { endsAt: new Date("2027-06-30T20:00:00.000Z"), eventCode: "LATE" },
+    { endsAt: new Date("2027-06-30T19:30:00.000Z"), eventCode: "EARLY" },
+  ];
+
+  const result = await settingsService.advanceClock(
+    { festivalClock: "2027-06-30T21:00:00Z" },
+    { id: new mongoose.Types.ObjectId() },
+  );
+
+  assert.deepEqual(
+    clockBoundaries.map((date) => date.toISOString()),
+    [
+      "2027-06-30T19:30:00.000Z",
+      "2027-06-30T20:00:00.000Z",
+      "2027-06-30T21:00:00.000Z",
+    ],
+  );
+  assert.equal(result.festivalClock.toISOString(), "2027-06-30T21:00:00.000Z");
 });
 
 test("admin date configuration derives day three and accepts the initial Karachi clock", async () => {

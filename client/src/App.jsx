@@ -7,7 +7,11 @@ import EventDetailsPage from './pages/EventDetailsPage.jsx'
 import LoginPage from './pages/LoginPage.jsx'
 import JudgePage from './pages/JudgePage.jsx'
 import ManageEventsPage from './pages/ManageEventsPage.jsx'
+import MyEntriesPage from './pages/MyEntriesPage.jsx'
+import MyTeamsPage from './pages/MyTeamsPage.jsx'
+import NotificationsPage from './pages/NotificationsPage.jsx'
 import NotFoundPage from './pages/NotFoundPage.jsx'
+import OrganizerEntriesPage from './pages/OrganizerEntriesPage.jsx'
 import ProfilePage from './pages/ProfilePage.jsx'
 import RegisterPage from './pages/RegisterPage.jsx'
 import SettingsPage from './pages/SettingsPage.jsx'
@@ -24,9 +28,14 @@ function App() {
         <Route path="register" element={<RegisterPage />} />
         <Route element={<ProtectedRoute roles={['organizer']} />}>
           <Route path="manage/events" element={<ManageEventsPage />} />
+          <Route path="manage/enrollment" element={<OrganizerEntriesPage />} />
+          <Route path="manage/events/:eventId/entries" element={<OrganizerEntriesPage />} />
         </Route>
         <Route element={<ProtectedRoute roles={['participant']} />}>
           <Route path="profile" element={<ProfilePage />} />
+          <Route path="my-entries" element={<MyEntriesPage />} />
+          <Route path="my-teams" element={<MyTeamsPage />} />
+          <Route path="notifications" element={<NotificationsPage />} />
         </Route>
         <Route element={<ProtectedRoute roles={['admin']} />}>
           <Route path="users" element={<UsersPage />} />
