@@ -1,8 +1,32 @@
-# Festival Platform
+# Testing Credentials
 
-Test account credentials are shared separately and must not be stored in this
-repository. Configure dedicated test accounts in the deployed database before
-sharing access.
+## ADMIN:
+#### email: 
+            admin@admin.com
+#### password: 
+            admin123
+            
+## ORGANIZERS:
+### Organizer 01:
+#### email: 
+            ibadatkhanafridi7@gmail.com
+#### password: 
+            1234567890
+            
+### Organizer 02:
+#### email: 
+            shahzaib@gmail.com
+#### password: 
+            1234567890
+            
+## PARTICIPANTS:
+### Participant 01:
+#### email: 
+            ahmed@gmail.com@gmail.com
+#### password: 
+            1234567890
+
+# Festival Platform
 
 Festival Platform is a MERN event-management application with a Vite/React
 client and an Express/Mongoose API. It supports participants, organizers,
