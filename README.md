@@ -1,17 +1,53 @@
-# Assessment Access
+# Testing Credentials
 
-Production account credentials must be delivered privately through the
-submission channel. Do not commit passwords, JWT secrets, database credentials,
-bootstrap tokens, or personal account details to this repository.
+## ADMIN:
 
-Dedicated assessment accounts are planned for:
+#### email: 
+            admin@admin.com
+#### password: 
+            admin123
+            
+## ORGANIZERS:
 
-- One administrator
-- Two organizers
-- One participant
-- Three judges
+### Organizer 01:
+#### email: 
+            ibadatkhanafridi7@gmail.com
+#### password: 
+            1234567890
+            
+### Organizer 02:
+#### email: 
+            shahzaib@gmail.com
+#### password: 
+            1234567890
+            
+## JUDGES:
 
-The three judge accounts have not been created yet.
+### Judge 01:
+#### email: 
+            ali@gmail.com
+#### password: 
+            1234567890
+
+### Judge 02:
+#### email: 
+            usman@gmail.com
+#### password: 
+            1234567890
+
+### Judge 03:
+#### email: 
+            tanveer@gmail.com
+#### password: 
+            1234567890
+
+## PARTICIPANTS:
+### Participant 01:
+#### email: 
+            ahmed@gmail.com
+#### password: 
+            1234567890
+
 
 # Submission Details
 
