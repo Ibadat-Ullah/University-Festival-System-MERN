@@ -1,8 +1,33 @@
 # Assessment Access
 
-Production assessment credentials must be delivered privately through the
+Production account credentials must be delivered privately through the
 submission channel. Do not commit passwords, JWT secrets, database credentials,
 bootstrap tokens, or personal account details to this repository.
+
+Dedicated assessment accounts are planned for:
+
+- One administrator
+- Two organizers
+- One participant
+- Three judges
+
+The three judge accounts have not been created yet.
+
+# Submission Details
+
+- Frontend: https://festival-client.vercel.app/
+- API base: https://festival-backend-rust.vercel.app/api
+- API health: https://festival-backend-rust.vercel.app/api/health
+- Repository: https://github.com/Ibadat-Ullah/University-Festival-System-MERN
+- Final commit: `3a19eefe6eec1db2d4bc97fd711377da3c5a7806`
+
+## Verification
+
+- 200 backend tests passed.
+- Frontend lint passed.
+- Production frontend build passed.
+- Live MongoDB Atlas, authenticated browser workflows, and production HTTPS
+  smoke testing remain to be verified.
 
 # Festival Platform
 
