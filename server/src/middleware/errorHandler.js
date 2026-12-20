@@ -26,6 +26,7 @@ function errorHandler(error, req, res, _next) {
   res.status(statusCode).json({
     error: {
       message,
+      ...(Array.isArray(error.conflicts) ? { conflicts: error.conflicts } : {}),
       ...(process.env.NODE_ENV === "development" && statusCode >= 500
         ? { details: error.message }
         : {}),

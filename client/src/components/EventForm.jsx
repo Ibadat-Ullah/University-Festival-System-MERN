@@ -22,6 +22,7 @@ function EventForm({ event, onSubmit, onCancel }) {
   const [saving, setSaving] = useState(false)
   const registrationOpened =
     event?.status === 'published' && event.state !== 'Upcoming'
+  const allocationTermsLocked = event?.programState === 'scheduled'
 
   function updateField(name, value) {
     setForm((current) => ({ ...current, [name]: value }))
@@ -83,7 +84,7 @@ function EventForm({ event, onSubmit, onCancel }) {
         <FormField label="Format">
           <select
             className={inputClassName}
-            disabled={registrationOpened}
+            disabled={registrationOpened || allocationTermsLocked}
             onChange={(inputEvent) => updateField('format', inputEvent.target.value)}
             value={form.format}
           >
@@ -132,7 +133,7 @@ function EventForm({ event, onSubmit, onCancel }) {
         <FormField label="Venue">
           <input
             className={inputClassName}
-            disabled={registrationOpened}
+            disabled={registrationOpened || allocationTermsLocked}
             maxLength={200}
             onChange={(inputEvent) => updateField('venue', inputEvent.target.value)}
             required
@@ -142,7 +143,7 @@ function EventForm({ event, onSubmit, onCancel }) {
         <FormField label="Capacity (1–20)">
           <input
             className={inputClassName}
-            disabled={registrationOpened}
+            disabled={registrationOpened || allocationTermsLocked}
             max="20"
             min="1"
             onChange={(inputEvent) => updateField('capacity', inputEvent.target.value)}
@@ -169,7 +170,9 @@ function EventForm({ event, onSubmit, onCancel }) {
       <p className="text-xs leading-5 text-slate-500">
         {registrationOpened
           ? 'Registration has opened. Only the title and description can now be edited.'
-          : 'New events are saved as drafts. Publish them when the event details are ready.'}
+          : allocationTermsLocked
+            ? 'The event format and capacity are fixed after scheduling; move the session from the schedule action.'
+            : 'New events are saved as drafts. Publish them when the event details are ready.'}
       </p>
       {error && (
         <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800" role="alert">

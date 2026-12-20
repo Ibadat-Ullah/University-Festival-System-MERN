@@ -77,10 +77,14 @@ function OrganizerEntriesPage() {
     setError('')
     setMessage('')
     try {
-      await withdrawEntry(event._id, reason.trim())
+      const result = await withdrawEntry(event._id, reason.trim())
       setReasonEntry(null)
       setReason('')
-      setMessage('Entry withdrawn; eligible waiting claims were settled.')
+      setMessage(
+        result.refund
+          ? `Entry withdrawn. A 100% verified-payment refund entitlement of PKR ${result.refund.entitlementPkr.toLocaleString('en-PK')} was created; PKR ${result.refund.remainingPkr.toLocaleString('en-PK')} remains due.`
+          : 'Entry withdrawn; eligible waiting claims were settled. No paid invoice was attached to this entry.',
+      )
       await refresh()
     } catch (requestError) {
       setError(
@@ -162,6 +166,9 @@ function OrganizerEntriesPage() {
                         <form className="mt-4 rounded-xl border border-rose-100 bg-rose-50 p-4" onSubmit={(event) => { event.preventDefault(); confirmWithdrawal(entry) }}>
                           <label className="block text-sm font-semibold text-rose-900">
                             Required withdrawal reason
+                            <span className="mt-1 block font-normal text-rose-800">
+                              Organizer withdrawals refund 100% of verified payments. Unverified submissions do not count.
+                            </span>
                             <textarea className="mt-2 w-full rounded-lg border border-rose-200 bg-white p-3 text-sm" maxLength={500} onChange={(event) => setReason(event.target.value)} required rows={2} value={reason} />
                           </label>
                           <div className="mt-3 flex gap-2">

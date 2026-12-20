@@ -1,3 +1,5 @@
+const mongoose = require("mongoose");
+const EventJudgeAssignment = require("../models/EventJudgeAssignment");
 const User = require("../models/User");
 const ApiError = require("../utils/ApiError");
 
@@ -143,22 +145,62 @@ async function updateUserRole(id, role, actorId) {
     throw new ApiError(400, "Administrators cannot change their own role");
   }
 
-  const user = await User.findById(id).select("+tokenVersion");
-  if (!user) throw new ApiError(404, "User not found");
+  return mongoose.connection.transaction(async (session) => {
+    const user = await User.findById(id)
+      .select("+tokenVersion")
+      .session(session);
+    if (!user) throw new ApiError(404, "User not found");
+    if (user.role === role) return user;
 
-  if (user.role === "admin" && role !== "admin") {
-    const adminCount = await User.countDocuments({ role: "admin" });
-    if (adminCount <= 1) {
-      throw new ApiError(409, "The last administrator cannot be demoted");
+    if (user.role === "admin" && role !== "admin") {
+      const adminCount = await User.countDocuments({ role: "admin" }).session(
+        session,
+      );
+      if (adminCount <= 1) {
+        throw new ApiError(409, "The last administrator cannot be demoted");
+      }
     }
-  }
 
-  if (user.role !== role) {
+    const tokenVersion = user.tokenVersion || 0;
+    const userLock = await User.updateOne(
+      {
+        _id: user._id,
+        role: user.role,
+        ...(tokenVersion === 0
+          ? {
+              $or: [
+                { tokenVersion: 0 },
+                { tokenVersion: { $exists: false } },
+              ],
+            }
+          : { tokenVersion }),
+      },
+      { $inc: { registrationLockVersion: 1 } },
+      { session, timestamps: false },
+    );
+    if (userLock.matchedCount !== 1) {
+      throw new ApiError(409, "Account changed; reload and retry");
+    }
+
+    if (
+      user.role === "judge" &&
+      role !== "judge" &&
+      (await EventJudgeAssignment.exists({
+        judge: user._id,
+        state: "active",
+      }).session(session))
+    ) {
+      throw new ApiError(
+        409,
+        "A judge with active competition assignments cannot be demoted",
+      );
+    }
+
     user.role = role;
     user.tokenVersion = (user.tokenVersion || 0) + 1;
-    await user.save();
-  }
-  return user;
+    await user.save({ session });
+    return user;
+  });
 }
 
 module.exports = {

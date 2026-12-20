@@ -1,31 +1,8 @@
-# Testing Credentials
+# Assessment Access
 
-## ADMIN:
-#### email: 
-            admin@admin.com
-#### password: 
-            admin123
-            
-## ORGANIZERS:
-### Organizer 01:
-#### email: 
-            ibadatkhanafridi7@gmail.com
-#### password: 
-            1234567890
-            
-### Organizer 02:
-#### email: 
-            shahzaib@gmail.com
-#### password: 
-            1234567890
-            
-## PARTICIPANTS:
-### Participant 01:
-#### email: 
-
-            ahmed@gmail.com
-#### password: 
-            1234567890
+Production assessment credentials must be delivered privately through the
+submission channel. Do not commit passwords, JWT secrets, database credentials,
+bootstrap tokens, or personal account details to this repository.
 
 # Festival Platform
 

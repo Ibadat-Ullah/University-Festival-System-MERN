@@ -94,6 +94,13 @@ async function updateSettings(input, user) {
     if (clockChanged && settings.festivalClock) {
       const { festivalClock: nextClock, ...otherValues } = values;
       return mongoose.connection.transaction(async (session) => {
+        if (dateChange) {
+          await ensureExistingEventsFitDateRange(
+            settings.id,
+            getFestivalWindow(nextStartDate),
+            session,
+          );
+        }
         const locked = await FestivalSettings.findOneAndUpdate(
           filter,
           {
@@ -122,18 +129,30 @@ async function updateSettings(input, user) {
       });
     }
 
-    const updated = await FestivalSettings.findOneAndUpdate(
-      filter,
-      { $set: { ...values, updatedBy: user.id } },
-      { new: true, runValidators: true },
-    );
-    if (!updated) {
-      throw new ApiError(
-        409,
-        "Festival settings changed concurrently; reload and retry",
+    return mongoose.connection.transaction(async (session) => {
+      if (dateChange) {
+        await ensureExistingEventsFitDateRange(
+          settings.id,
+          getFestivalWindow(nextStartDate),
+          session,
+        );
+      }
+      const updated = await FestivalSettings.findOneAndUpdate(
+        filter,
+        {
+          $set: { ...values, updatedBy: user.id },
+          $inc: { registrationLockVersion: 1 },
+        },
+        { new: true, runValidators: true, session, timestamps: false },
       );
-    }
-    return updated;
+      if (!updated) {
+        throw new ApiError(
+          409,
+          "Festival settings changed concurrently; reload and retry",
+        );
+      }
+      return updated;
+    });
   }
 
   settings.set({ ...values, updatedBy: user.id });
@@ -206,14 +225,18 @@ async function lockDatesAfterPublication(settingsId) {
   );
 }
 
-async function ensureExistingEventsFitDateRange(settingsId, window) {
-  const events = await Event.find({ festival: settingsId }).select(
-    "startsAt endsAt",
+async function ensureExistingEventsFitDateRange(settingsId, window, session) {
+  let eventQuery = Event.find({ festival: settingsId }).select(
+    "startsAt endsAt programDay",
   );
+  if (session) eventQuery = eventQuery.session(session);
+  const events = await eventQuery;
   const invalidEventExists = events.some(
-    ({ startsAt, endsAt }) =>
+    ({ startsAt, endsAt, programDay }) =>
       endsAt >= window.startsAt ||
-      endsAt <= startsAt,
+      endsAt <= startsAt ||
+      (programDay &&
+        (programDay < window.startDate || programDay > window.endDate)),
   );
   if (invalidEventExists) {
     throw new ApiError(

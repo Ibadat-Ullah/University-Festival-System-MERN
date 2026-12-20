@@ -5,7 +5,8 @@
     "dev": "concurrently -k -n client,server \"npm:dev --prefix client\" \"npm:dev --prefix server\"",
     "build": "npm run build --prefix client",
     "lint": "npm run lint --prefix client",
-    "test": "npm test --prefix server"
+    "test": "npm test --prefix server",
+    "verify": "npm test && npm run lint && npm run build"
   },
   "engines": {
     "node": "22.x"

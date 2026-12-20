@@ -139,12 +139,17 @@ passwords and confirmation flag from the environment after use.
 
 1. **Home** shows festival information, the stored festival clock, published
    event count, and the nearest registration deadlines.
-2. Open **Events** to browse the public catalogue. Search by title, filter by
+2. Open **Festival program** to browse published events across all three days.
+   Filter scheduled sessions by festival day and venue; each event shows its
+   server-reported remaining places. Unscheduled published events remain
+   visible and link to their normal registration details; public cancellation
+   notices link to an immutable cancellation record.
+3. Open **Events** to browse the public catalogue. Search by title, filter by
    format or state, choose a sort order, clear filters, and move through
    six-event pages.
-3. Select an event card to view its details, registration opening and closing
+4. Select an event card to view its details, registration opening and closing
    times, capacity, venue, fee, and current state.
-4. Select **Create account** to register as a participant, or **Sign in** if
+5. Select **Create account** to register as a participant, or **Sign in** if
    you already have an account.
 
 ### Participants
@@ -152,9 +157,19 @@ passwords and confirmation flag from the environment after use.
 1. Register with your name, email, password, university, and academic division
    (`A`, `B`, or `C`). Public registration always assigns the participant role.
 2. Sign in to see your participant dashboard and currently open events.
-3. Open **My profile** to update your name or university. Email and academic
+3. Open **My timetable** to see confirmed scheduled sessions in chronological
+   order, waiting-list entries, and confirmed events awaiting allocation.
+   Timetable data refreshes from the API on focus, periodically, or on demand.
+4. Open **My profile** to update your name or university. Email and academic
    division are not editable there.
-4. Use **Sign Out** when finished.
+5. From **My registrations**, open an entry statement to see its fee, discount,
+   verified payments, and current balance. Everyone on the entry roster can
+   view the statement, including after withdrawal; only the recorded workshop
+   entrant or competition captain can submit payment.
+6. Submit a simulated payment reference for the full outstanding balance.
+   References are unique across the festival and remain reserved after
+   rejection. Do not enter real payment card or bank details.
+7. Use **Sign Out** when finished.
 
 ### Organizers
 
@@ -187,15 +202,35 @@ After signing in with the account created by bootstrap:
   are locked.
 - **Advance Clock** selects a later date and time. The clock cannot move
   backwards.
-- Administrators may view drafts and event statistics but do not own or manage
-  events. Event creation and management belong to organizers.
+- **Payments** lists pending submissions and verified/rejected history. Verify
+  only a pending full-balance reference, or reject it with a reason; the API
+  records the administrator and simulated festival time for each decision.
+- Administrators may view drafts and event statistics. They cannot create or
+  edit events, but may permanently cancel a published event until attendance
+  opens. Cancellation requires a reason and is available from the event details.
 
 ### Judges
 
-An administrator creates judge accounts from **Users**. Sign in with the
-provided credentials to view the judge workspace and your account identity.
-Judges can browse public events but cannot manage events, edit participant
-profiles, or access administrator pages.
+An administrator creates judge accounts from **Users**. The organizer of a
+competition assigns exactly three distinct judge accounts; assignments are
+checked for session conflicts, versioned, and become fixed after the first
+evaluation submission. Competitions cannot be scheduled until their three
+judges are assigned. Workshops remain attendance-only and cannot receive
+competitive judges.
+
+Judges can view only competitions actively assigned to them, including the
+session, and eligible teams with finalized attendance where the captain and
+at least 75% of the roster are present and the invoice is settled. They can
+view their own evaluation progress but cannot view another judge's evaluations,
+manage events, edit participant profiles, or access administrator pages.
+
+Each eligible team evaluation has Design, Execution, and Impact scores from
+0–100 as whole numbers. Judges may save incomplete private drafts, but all
+three scores are required to submit. A judge can revise their own submission
+before publication; each submission creates an immutable version with that
+judge as author and the stored festival-clock timestamp. Draft changes do not
+alter the last submitted version, and judges cannot read or edit another
+judge's scores.
 
 ## Roles and permissions
 
@@ -209,6 +244,11 @@ profiles, or access administrator pages.
 | View all drafts and event statistics | — | — | No | Yes | — |
 | Create organizer or judge accounts | — | — | — | Yes | — |
 | Configure festival dates and clock | — | — | — | Yes | — |
+| Create, update, and view full venue inventory | — | — | — | Yes | — |
+| Review and verify/reject payment submissions | — | — | — | Yes | — |
+| View active venues for event scheduling | — | — | Yes | Yes | — |
+| Assign judges to an owned competition | — | — | Yes | — | — |
+| View assigned competitions and personal progress | — | — | — | — | Yes |
 
 Authorization is enforced by the API as well as by the client routes. Hiding a
 button or entering a URL directly does not grant access.
@@ -250,10 +290,121 @@ Opening time is inclusive; closing time is exclusive.
 - An organizer may have at most two overlapping **published** workshops.
   Future registration windows count. Competitions are exempt, and windows
   which touch only at an endpoint do not overlap.
-- Organizers can manage only their own events. Publish/unpublish and cancel
-  actions are allowed only before registration opens. After opening, only the
-  title and description are editable; deletion and publication changes are
-  rejected.
+- Organizers can manage only their own events. Publish/unpublish actions are
+  allowed only before registration opens. After opening, only the title and
+  description are editable; deletion and publication changes are rejected.
+- Only administrators can cancel a published event, and only before attendance
+  opens. Cancellation is irreversible, even when registration has already
+  opened. It releases the active venue/session and judge assignments, withdraws
+  active entries, ends pending invitations, voids unpaid balances and pending
+  payment submissions, and publishes a cancellation notice. Historical
+  allocations and payment decisions remain available for audit.
+- Once scheduled, organizers cannot return an event to unscheduled or delete
+  it. They move it by creating a new allocation version; venue, format, and
+  capacity cannot be changed through event details after scheduling. Admin
+  cancellation clears only the active schedule while retaining immutable
+  allocation history.
+
+### Festival session allocations
+
+- Session dates must be one of the configured three consecutive festival days.
+- Organizers may schedule and move only their own non-cancelled events. Each
+  allocation has one active venue and one festival day.
+- Session start/end inputs use `HH:mm` in `Asia/Karachi`, between 09:00 and
+  18:00 inclusive, on `:00` or `:30`; end must follow start.
+- Workshops reserve one venue seat per advertised place. Competitions reserve
+  four seats per team-capacity place, irrespective of enrollment.
+- Two sessions may be back-to-back at one venue; overlapping sessions at that
+  venue are rejected.
+- Overlapping sessions are also rejected when a confirmed participant or
+  actively assigned judge is committed to both events. New registrations and
+  waitlist promotions that would confirm a participant in an overlapping
+  session remain waitlisted.
+- A schedule update must use the current allocation version. Rejected or stale
+  updates leave the existing allocation unchanged. Conflict responses identify
+  the conflicting event and the affected entry/assignment without exposing
+  participant rosters or judge identities.
+- Successful allocations are versioned and preserve immutable venue/event
+  capacity snapshots and the stored festival-clock time. Schedule moves do not
+  change registration-window `startsAt` or `endsAt`. Confirmed participants
+  are notified after every successful first allocation and move.
+
+### Event attendance
+
+- Only the organizer who owns a published event can open its attendance, and
+  only after the stored festival clock reaches the registration closing time.
+  The event must have a valid current schedule allocation.
+- Opening attendance snapshots the allocation and every confirmed entry's
+  roster. The schedule and roster are fixed for the attendance record.
+- Every snapshotted member must receive one `present` or `absent` decision.
+  Members of an entry can be marked present only when its invoice is fully
+  settled; unsettled entries may be marked absent.
+- Attendance cannot be finalized while any confirmed member is undecided.
+  Finalized attendance is immutable and retains the session, roster, decision
+  actors, and festival-clock timestamps for later judging and qualification.
+
+### Invoice generation
+
+- Every confirmed entry has exactly one invoice, including entries confirmed
+  before the program is scheduled; existing confirmed entries are backfilled
+  at API startup.
+- The invoice snapshots the original event fee and the entry's confirmation
+  time. A 10% reduction applies only when confirmation is strictly before the
+  registration-window midpoint; waiting-list submission time does not affect
+  the calculation.
+- The final discounted charge is calculated on the server and rounded to the
+  nearest whole Pakistani rupee, with halves rounded up. The invoice retains
+  the original fee, discount, amount due, verified amount, and outstanding
+  balance.
+- Zero-charge invoices are immediately settled. A unique invoice-per-entry
+  database index prevents duplicate invoices.
+
+### Participant payment submissions
+
+- The recorded workshop entrant or competition captain can submit one
+  simulated payment reference for the full outstanding invoice balance.
+- Payment references are trimmed, compared without regard to case, and unique
+  across the festival. A rejected reference remains reserved; a replacement
+  submission must use a new reference.
+- Only one payment submission can be pending for an entry. Settled invoices
+  do not accept new submissions. Submission does not itself settle an invoice;
+  administrator verification is a separate workflow.
+- Administrators alone may verify or reject pending submissions. A rejection
+  requires a reason and leaves the invoice balance unchanged. Verification
+  applies the submitted amount once and settles the invoice when the balance
+  reaches zero. Each decision is an immutable record with its administrator
+  and festival-clock timestamp.
+- Every participant in the immutable entry roster can read its invoice
+  statement, including after withdrawal. Only the recorded payer can submit
+  payment.
+
+### Withdrawals and refunds
+
+- Participants may withdraw their own individual entry or a team entry as its
+  recorded captain; the owning event organizer may withdraw an entry with a
+  reason. Existing registration-close restrictions still apply.
+- Voluntary withdrawals create a refund entitlement for 70% of the invoice's
+  verified payments. Organizer-initiated withdrawals create a 100% entitlement.
+  Percentages are calculated by the backend and rounded to whole PKR, halves
+  up. Pending or rejected submissions do not count as verified payments.
+- Withdrawal voids the invoice's outstanding balance and any pending payment
+  submission. The voided balance and payment decision remain in the financial
+  history; the new entry receives its own invoice and statement.
+- Refund entitlements are immutable records. Administrators may record
+  installments with a festival-wide unique transaction ID and an idempotency
+  key; an installment cannot exceed the remaining due amount. Statements show
+  the entitlement, total refunded, balance due, and installment history.
+- Repeated withdrawals do not create another entitlement or refund; repeated
+  installment requests replay only when their idempotency key and payload
+  match.
+- Event cancellation creates a new 100% entitlement from each entry's verified
+  invoice payments, including entries withdrawn earlier. It supersedes any
+  previous entitlement while preserving installments already paid, voids all
+  pending submissions without treating them as verified, and notifies affected
+  entrants. Eligible waitlist claims are settled in other events only.
+- Cancellation uses an idempotency key and preserves the pending-at-cancellation
+  versus verified-before-cancellation decision history. A matching retry does
+  not repeat withdrawals, refund entitlements, notifications, or audit effects.
 
 ### Catalogue ordering
 
@@ -279,13 +430,42 @@ All endpoints are under `/api`. Authentication uses an HttpOnly session cookie.
 | `GET /users`, `GET /users/stats` | Admin | Search accounts and account statistics |
 | `POST /users/staff` | Admin | Create organizer or judge |
 | `PATCH /users/:id/role` | Admin | Change a user's role |
+| `GET /venues`, `GET /venues/:id` | Organizer, Admin | Organizers see active venues; admins see full inventory |
+| `POST /venues` | Admin | Create a venue with a unique code and positive seat count |
+| `PATCH /venues/:id` | Admin | Update venue details; reject capacity reductions that invalidate scheduled events |
+| `GET /events/:id/allocation` | Owning Organizer | Read the current program allocation and expected version |
+| `PUT /events/:id/allocation` | Owning Organizer | Schedule or move an event using `{ venueId, programDay, startTime, endTime, expectedVersion }`; time fields use `HH:mm` Pakistan time; returns privacy-safe conflict details on `409` |
+| `GET /events/:id/judges` | Owning Organizer | List judge accounts, current assignments, and assignment version |
+| `PUT /events/:id/judges` | Owning Organizer | Set exactly three distinct judges with `{ judgeIds, expectedVersion }`; an unscheduled competition may use an empty list to clear assignments; rejects conflicts and stale versions |
+| `GET /judging` | Judge | View only actively assigned competitions, eligible teams, and personal evaluation progress |
+| `GET /judging/events/:eventId/entries/:entryId/evaluation` | Assigned Judge | Read own private draft and submitted version history for an eligible team |
+| `PUT /judging/events/:eventId/entries/:entryId/evaluation/draft` | Assigned Judge | Save private `{ scores: { design, execution, impact }, expectedVersion?, expectedRevision }`; scores may be blank (`null`) in drafts |
+| `POST /judging/events/:eventId/entries/:entryId/evaluation/submit` | Assigned Judge | Submit all three whole-number scores using `{ expectedVersion, expectedRevision }`; appends an immutable version |
 | `GET /events`, `GET /events/:id` | Public / permitted staff | Browse events and details |
 | `GET /events/summary` | Public | Published count and next deadlines |
+| `GET /program?programDay=&venueId=` | Public | Three-day program, venue/day filters, server-computed remaining places, and unscheduled events |
+| `GET /entries/me/timetable` | Participant | Confirmed sessions, waiting-list entries, and unscheduled commitments |
+| `GET /entries/:entryId/statement` | Entry roster participant | Read invoice statement and payment submission history, including after withdrawal |
+| `POST /entries/:entryId/payments` | Recorded entrant or captain | Submit a full-balance simulated payment reference |
+| `GET /payments/history?entryId=` or `GET /payments/history?reference=` | Admin | Retrieve a complete financial statement; provide exactly one identifier |
+| `POST /entries/:entryId/withdraw` | Entrant/captain or owning Organizer | Withdraw before registration closes; create the policy-based refund entitlement, void outstanding invoice balance, and void any pending submission |
+| `GET /payments?status=pending` | Admin | Review pending submissions; filter by status or use `all` for history |
+| `POST /payments/:submissionId/decision` | Admin | Verify or reject once using `{ decision, reason?, idempotencyKey }`; rejection requires a reason |
+| `GET /refunds?state=current` | Admin | Review current refund entitlements and installment history; use `state=all` for superseded versions |
+| `POST /entries/:entryId/refunds` | Admin | Record a refund installment using `{ transactionId, amountPkr, idempotencyKey }`; amount is capped at the remaining entitlement |
+| `GET /reports/financial?organizerId=&eventId=` | Admin | Jointly filter event statements by organizer and event; returns entry counts, verified receipts, refunds paid/outstanding, and net cash retained from ledger records |
+| `GET /audit?eventId=&action=&page=&limit=` | Admin | Search paginated audit history with actor, festival time, and before/after values; automated actors are shown as `System` |
+| `GET /notifications?page=&limit=` | Participant | Read only the authenticated participant's notification history |
+| `PATCH /notifications/:notificationId/read` | Notification recipient | Mark an owned notification as read |
 | `GET /events/stats` | Organizer / admin | Event-state statistics |
 | `POST /events`, `PATCH /events/:id`, `DELETE /events/:id` | Organizer | Create or manage owned events |
 | `POST /events/:id/publish` | Organizer | Publish a draft |
 | `POST /events/:id/unpublish` | Organizer | Unpublish before opening |
-| `POST /events/:id/cancel` | Organizer | Cancel before opening |
+| `POST /events/:id/cancel` | Admin | Permanently cancel a published event before attendance opens using `{ reason, idempotencyKey }` |
+| `GET /events/:id/attendance` | Owning Organizer | Read current attendance, roster snapshots, invoice settlement, and decision progress |
+| `POST /events/:id/attendance/open` | Owning Organizer | Open attendance after registration closes and snapshot the current allocation and confirmed rosters |
+| `PATCH /events/:id/attendance/entries/:entryId/members/:participantId` | Owning Organizer | Mark one snapshotted member present or absent while attendance is open |
+| `POST /events/:id/attendance/finalize` | Owning Organizer | Finalize only after every confirmed roster member has a decision |
 | `GET /settings` | Public | Read festival settings |
 | `PATCH /settings` | Admin | Update festival configuration and initial clock |
 | `POST /settings/clock/advance` | Admin | Advance the simulated clock |

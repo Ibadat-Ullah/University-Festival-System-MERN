@@ -4,6 +4,7 @@ const FestivalSettings = require("../models/FestivalSettings");
 const Notification = require("../models/Notification");
 const Team = require("../models/Team");
 const TeamInvitation = require("../models/TeamInvitation");
+const AuditRecord = require("../models/AuditRecord");
 const ApiError = require("../utils/ApiError");
 const { settleWaitlistsInSession } = require("./waitlistService");
 
@@ -81,6 +82,7 @@ async function expireInvitations(event, boundary, session) {
     status: "pending",
   }).session(session);
   const notices = [];
+  const expiredInvitations = [];
 
   for (const invitation of pendingInvitations) {
     const expired = await TeamInvitation.findOneAndUpdate(
@@ -95,6 +97,7 @@ async function expireInvitations(event, boundary, session) {
       { new: true, runValidators: true, session },
     );
     if (!expired) continue;
+    expiredInvitations.push(expired);
 
     notices.push({
       recipient: invitation.recipient,
@@ -111,6 +114,26 @@ async function expireInvitations(event, boundary, session) {
   }
 
   if (notices.length) await Notification.create(notices, { session });
+  for (const invitation of expiredInvitations) {
+    await AuditRecord.create(
+      [
+        {
+          event: event._id,
+          eventCode: event.eventCode,
+          action: "invitation_expired",
+          actorType: "system",
+          actor: null,
+          festivalAt: boundary,
+          relatedModel: "TeamInvitation",
+          relatedRecord: invitation._id,
+          before: { status: "pending" },
+          after: { status: "expired", resolvedAt: boundary },
+          idempotencyKey: `invitation-expired:${String(invitation._id)}`,
+        },
+      ],
+      { session },
+    );
+  }
 }
 
 async function expireWaitlistedEntries(event, boundary, session) {
@@ -150,6 +173,24 @@ async function expireWaitlistedEntries(event, boundary, session) {
       dedupeKey: `event-entry:${String(entry._id)}:waitlist_expired:${String(participant)}`,
     }));
     await Notification.create(notices, { session });
+    await AuditRecord.create(
+      [
+        {
+          event: event._id,
+          eventCode: entry.eventCode,
+          action: "waitlist_expired",
+          actorType: "system",
+          actor: null,
+          festivalAt: boundary,
+          relatedModel: "EventEntry",
+          relatedRecord: entry._id,
+          before: { status: "waitlisted" },
+          after: { status: "expired", expiredAt: boundary },
+          idempotencyKey: `waitlist-expired:${String(entry._id)}`,
+        },
+      ],
+      { session },
+    );
   }
 }
 

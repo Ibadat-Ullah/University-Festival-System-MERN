@@ -1,25 +1,48 @@
 import { useEffect, useState } from 'react'
-import { CalendarPlus, Check, CircleOff, Pencil, Plus, Trash2 } from 'lucide-react'
-import { useSearchParams } from 'react-router-dom'
+import {
+  Award,
+  CalendarDays,
+  ClipboardCheck,
+  Check,
+  CircleOff,
+  Pencil,
+  Plus,
+  Trash2,
+  Users,
+} from 'lucide-react'
+import { Link, useSearchParams } from 'react-router-dom'
 import Button from '../components/Button.jsx'
 import Card from '../components/Card.jsx'
 import DataTable from '../components/DataTable.jsx'
 import EventForm from '../components/EventForm.jsx'
+import EventScheduleForm from '../components/EventScheduleForm.jsx'
+import EventJudgeAssignments from '../components/EventJudgeAssignments.jsx'
 import Modal from '../components/Modal.jsx'
 import PageHeader from '../components/PageHeader.jsx'
 import StatusBadge from '../components/StatusBadge.jsx'
+import useAuth from '../contexts/useAuth.js'
 import { formatKarachiDate } from '../utils/karachiTime.js'
 import {
-  cancelEvent,
   createEvent,
   deleteEvent,
+  scheduleEvent,
   fetchEvents,
   publishEvent,
   unpublishEvent,
   updateEvent,
 } from '../services/events.js'
 
+function formatSessionTime(value) {
+  return new Intl.DateTimeFormat('en-PK', {
+    timeZone: 'Asia/Karachi',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(new Date(value))
+}
+
 function ManageEventsPage() {
+  const { user } = useAuth()
   const [searchParams, setSearchParams] = useSearchParams()
   const [events, setEvents] = useState([])
   const [search, setSearch] = useState('')
@@ -29,6 +52,8 @@ function ManageEventsPage() {
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [formEvent, setFormEvent] = useState(undefined)
+  const [scheduleEventRecord, setScheduleEventRecord] = useState(null)
+  const [judgeAssignmentEvent, setJudgeAssignmentEvent] = useState(null)
   const [confirmAction, setConfirmAction] = useState(null)
   const createFromQuery = searchParams.get('create') === '1'
 
@@ -79,6 +104,37 @@ function ManageEventsPage() {
     clearCreateQuery()
   }
 
+  function openScheduleForm(event) {
+    setError('')
+    setMessage('')
+    setScheduleEventRecord(event)
+  }
+
+  function closeScheduleForm() {
+    setScheduleEventRecord(null)
+  }
+
+  function closeJudgeAssignments() {
+    setJudgeAssignmentEvent(null)
+  }
+
+  function saveJudgeAssignments() {
+    setMessage(`Judge assignments saved for ${judgeAssignmentEvent.title}.`)
+    closeJudgeAssignments()
+    refreshEvents()
+  }
+
+  async function saveSchedule(values) {
+    await scheduleEvent(scheduleEventRecord._id, values)
+    setMessage(
+      scheduleEventRecord.programState === 'scheduled'
+        ? `${scheduleEventRecord.title} was rescheduled.`
+        : `${scheduleEventRecord.title} was scheduled.`,
+    )
+    closeScheduleForm()
+    refreshEvents()
+  }
+
   async function saveEvent(values) {
     setError('')
     setMessage('')
@@ -125,9 +181,6 @@ function ManageEventsPage() {
       if (confirmAction.type === 'delete') {
         await deleteEvent(confirmAction.event._id)
         setMessage('Event deleted.')
-      } else {
-        await cancelEvent(confirmAction.event._id)
-        setMessage('Event cancelled.')
       }
       setConfirmAction(null)
       refreshEvents()
@@ -169,6 +222,23 @@ function ManageEventsPage() {
       render: (event) => <StatusBadge state={event.state} />,
     },
     {
+      key: 'program',
+      label: 'Festival session',
+      render: (event) =>
+        event.programState === 'scheduled' ? (
+          <span className="whitespace-nowrap text-slate-600">
+            {event.programDay}
+            <br />
+            {event.venueRef?.code || 'Venue assigned'}
+            <br />
+            {formatSessionTime(event.sessionStartsAt)}–
+            {formatSessionTime(event.sessionEndsAt)}
+          </span>
+        ) : (
+          <span className="text-slate-500">Unscheduled</span>
+        ),
+    },
+    {
       key: 'capacity',
       label: 'Capacity / fee',
       render: (event) => (
@@ -183,17 +253,72 @@ function ManageEventsPage() {
       render: (event) => {
         const opened =
           event.status === 'published' && event.state !== 'Upcoming'
+        const ownsEvent =
+          String(event.createdBy?._id || event.createdBy) ===
+          String(user?._id || user?.id)
         return (
           <div className="flex min-w-56 flex-wrap items-center gap-1">
-          <Button
-            aria-label={`Edit ${event.title}`}
-            className="px-2.5 py-2"
-            onClick={() => setFormEvent(event)}
-            title="Edit event"
-            variant="ghost"
-          >
-            <Pencil size={16} aria-hidden="true" />
-          </Button>
+          {event.status !== 'cancelled' && (
+            <Button
+              aria-label={`Edit ${event.title}`}
+              className="px-2.5 py-2"
+              onClick={() => setFormEvent(event)}
+              title="Edit event"
+              variant="ghost"
+            >
+              <Pencil size={16} aria-hidden="true" />
+            </Button>
+          )}
+          {ownsEvent && event.status !== 'cancelled' && (
+            <Button
+              aria-label={`${event.programState === 'scheduled' ? 'Reschedule' : 'Schedule'} ${event.title}`}
+              className="px-2.5 py-2"
+              onClick={() => openScheduleForm(event)}
+              title={event.programState === 'scheduled' ? 'Move session' : 'Schedule event'}
+              variant="ghost"
+            >
+              <CalendarDays size={16} aria-hidden="true" />
+            </Button>
+          )}
+          {ownsEvent &&
+            event.format === 'Competition' &&
+            event.status !== 'cancelled' && (
+              <Button
+                aria-label={`Assign judges for ${event.title}`}
+                className="px-2.5 py-2"
+                onClick={() => setJudgeAssignmentEvent(event)}
+                title="Assign three judges"
+                variant="ghost"
+              >
+                <Users size={16} aria-hidden="true" />
+                Judges
+              </Button>
+            )}
+          {ownsEvent && event.programState === 'scheduled' && (
+            <Link
+              aria-label={`Manage attendance for ${event.title}`}
+              className="inline-flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-semibold text-teal-700 hover:bg-teal-50"
+              title="Manage attendance"
+              to={`/manage/events/${event._id}/attendance`}
+            >
+              <ClipboardCheck size={16} aria-hidden="true" />
+              Attendance
+            </Link>
+          )}
+          {ownsEvent &&
+            event.format === 'Competition' &&
+            event.status === 'published' &&
+            event.attendanceState === 'final' && (
+              <Link
+                aria-label={`Manage results for ${event.title}`}
+                className="inline-flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-semibold text-teal-700 hover:bg-teal-50"
+                title="Publish or review results"
+                to={`/manage/events/${event._id}/results`}
+              >
+                <Award size={16} aria-hidden="true" />
+                Results
+              </Link>
+            )}
           {event.status !== 'cancelled' && (
             <Button
               className="px-2.5 py-2"
@@ -214,26 +339,16 @@ function ManageEventsPage() {
           )}
           {event.status !== 'cancelled' && (
             <Button
-              aria-label={`Cancel ${event.title}`}
-              className="px-2.5 py-2"
+              aria-label={`Delete ${event.title}`}
+              className="px-2.5 py-2 text-rose-700"
               disabled={opened}
-              onClick={() => setConfirmAction({ event, type: 'cancel' })}
-              title="Cancel event"
+              onClick={() => setConfirmAction({ event, type: 'delete' })}
+              title="Delete event"
               variant="ghost"
             >
-              <CircleOff size={16} aria-hidden="true" />
+              <Trash2 size={16} aria-hidden="true" />
             </Button>
           )}
-          <Button
-            aria-label={`Delete ${event.title}`}
-            className="px-2.5 py-2 text-rose-700"
-            disabled={opened}
-            onClick={() => setConfirmAction({ event, type: 'delete' })}
-            title="Delete event"
-            variant="ghost"
-          >
-            <Trash2 size={16} aria-hidden="true" />
-          </Button>
           </div>
         )
       },
@@ -321,16 +436,44 @@ function ManageEventsPage() {
         </Modal>
       )}
 
+      {scheduleEventRecord && (
+        <Modal
+          onClose={closeScheduleForm}
+          title={
+            scheduleEventRecord.programState === 'scheduled'
+              ? 'Move festival session'
+              : 'Schedule festival session'
+          }
+        >
+          <EventScheduleForm
+            event={scheduleEventRecord}
+            onCancel={closeScheduleForm}
+            onSubmit={saveSchedule}
+          />
+        </Modal>
+      )}
+
+      {judgeAssignmentEvent && (
+        <Modal
+          onClose={closeJudgeAssignments}
+          title={`Judge assignments · ${judgeAssignmentEvent.eventCode}`}
+        >
+          <EventJudgeAssignments
+            event={judgeAssignmentEvent}
+            onCancel={closeJudgeAssignments}
+            onSaved={saveJudgeAssignments}
+          />
+        </Modal>
+      )}
+
       {confirmAction && (
         <Modal
           onClose={() => setConfirmAction(null)}
           size="max-w-md"
-          title={confirmAction.type === 'delete' ? 'Delete event?' : 'Cancel event?'}
+          title="Delete event?"
         >
           <p className="text-sm leading-6 text-slate-600">
-            {confirmAction.type === 'delete'
-              ? `“${confirmAction.event.title}” will be permanently deleted.`
-              : `“${confirmAction.event.title}” will be closed and removed from the public programme.`}
+            “{confirmAction.event.title}” will be permanently deleted.
           </p>
           <div className="mt-6 flex justify-end gap-3">
             <Button onClick={() => setConfirmAction(null)} variant="secondary">
@@ -339,17 +482,9 @@ function ManageEventsPage() {
             <Button
               disabled={savingAction === confirmAction.event._id}
               onClick={handleConfirmAction}
-              variant={confirmAction.type === 'delete' ? 'danger' : 'primary'}
+              variant="danger"
             >
-              {confirmAction.type === 'delete' ? (
-                <>
-                  <Trash2 size={16} aria-hidden="true" /> Delete
-                </>
-              ) : (
-                <>
-                  <CalendarPlus size={16} aria-hidden="true" /> Cancel event
-                </>
-              )}
+              <Trash2 size={16} aria-hidden="true" /> Delete
             </Button>
           </div>
         </Modal>

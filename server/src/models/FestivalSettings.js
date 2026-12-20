@@ -10,7 +10,13 @@ const festivalSettingsSchema = new mongoose.Schema(
   {
     registrationLockVersion: {
       type: Number,
+      default: 0,
+      min: 0,
       select: false,
+      validate: {
+        validator: Number.isInteger,
+        message: "Registration lock version must be a whole number",
+      },
     },
     key: {
       type: String,

@@ -40,16 +40,20 @@ const registerEntry = asyncHandler(async (req, res) => {
 });
 
 const withdrawEntry = asyncHandler(async (req, res) => {
-  const entry = await entryService.withdrawEntry(
+  const result = await entryService.withdrawEntry(
     req.params.entryId,
     req.body,
     req.user,
   );
-  res.json({ entry });
+  res.json(result);
 });
 
 const getMyEntries = asyncHandler(async (req, res) => {
   res.json(await entryService.getMyEntries(req.user));
+});
+
+const getMyTimetable = asyncHandler(async (req, res) => {
+  res.json(await entryService.getMyTimetable(req.user));
 });
 
 const getOwnedEventEntries = asyncHandler(async (req, res) => {
@@ -84,7 +88,9 @@ const unpublishEvent = asyncHandler(async (req, res) => {
 });
 
 const cancelEvent = asyncHandler(async (req, res) => {
-  res.json({ event: await eventService.cancelEvent(req.params.id, req.user) });
+  res.json(
+    await eventService.cancelEvent(req.params.id, req.body, req.user),
+  );
 });
 
 module.exports = {
@@ -94,6 +100,7 @@ module.exports = {
   getEvent,
   getEventStats,
   getMyEntries,
+  getMyTimetable,
   getOwnedEventEntries,
   getPublicEventSummary,
   listEvents,

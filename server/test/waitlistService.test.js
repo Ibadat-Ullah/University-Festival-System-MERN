@@ -5,6 +5,8 @@ const test = require("node:test");
 const Event = require("../src/models/Event");
 const EventEntry = require("../src/models/EventEntry");
 const FestivalSettings = require("../src/models/FestivalSettings");
+const Invoice = require("../src/models/Invoice");
+const AuditRecord = require("../src/models/AuditRecord");
 const Notification = require("../src/models/Notification");
 const Team = require("../src/models/Team");
 const User = require("../src/models/User");
@@ -17,9 +19,12 @@ const originals = {
   entryFind: EventEntry.find,
   entryFindById: EventEntry.findById,
   entrySave: EventEntry.prototype.save,
+  invoiceFindOne: Invoice.findOne,
+  invoiceCreate: Invoice.create,
   settingsFindOne: FestivalSettings.findOne,
   settingsUpdateOne: FestivalSettings.updateOne,
   notificationCreate: Notification.create,
+  auditCreate: AuditRecord.create,
   teamFindById: Team.findById,
   teamFindOne: Team.findOne,
   teamSave: Team.prototype.save,
@@ -34,6 +39,8 @@ const entries = new Map();
 const persistedStatuses = new Map();
 const teams = new Map();
 const notifications = new Map();
+const invoices = new Map();
+const auditRecords = new Map();
 const clock = new Date("2027-06-01T10:00:00.000Z");
 let settings;
 let transactionTail = Promise.resolve();
@@ -91,6 +98,10 @@ class MemoryQuery {
   }
 
   session() {
+    return this;
+  }
+
+  select() {
     return this;
   }
 
@@ -268,6 +279,20 @@ test.before(() => {
     });
   EventEntry.countDocuments = (filter) =>
     query(() => [...entries.values()].filter((entry) => matches(entry, filter)).length);
+  Invoice.findOne = (filter) =>
+    query(() =>
+      [...invoices.values()].find((invoice) => matches(invoice, filter)) || null,
+    );
+  Invoice.create = async (documents) => {
+    const created = [];
+    for (const document of documents) {
+      const invoice = new Invoice(document);
+      await invoice.validate();
+      invoices.set(invoice.id, invoice);
+      created.push(invoice);
+    }
+    return created;
+  };
   EventEntry.prototype.save = async function saveEntry(options = {}) {
     const previous = entries.get(this.id);
     const priorStatus = persistedStatuses.get(this.id) || previous?.status;
@@ -300,6 +325,14 @@ test.before(() => {
     }
     return created;
   };
+  AuditRecord.create = async (documents) => {
+    const created = documents.map((document) => new AuditRecord(document));
+    for (const audit of created) {
+      await audit.validate();
+      auditRecords.set(audit.id, audit);
+    }
+    return created;
+  };
 });
 
 test.beforeEach(() => {
@@ -309,6 +342,8 @@ test.beforeEach(() => {
   persistedStatuses.clear();
   teams.clear();
   notifications.clear();
+  invoices.clear();
+  auditRecords.clear();
   transactionTail = Promise.resolve();
   settings = new FestivalSettings({
     festivalName: "Waitlist Test Festival",
@@ -325,9 +360,12 @@ test.after(() => {
   EventEntry.find = originals.entryFind;
   EventEntry.findById = originals.entryFindById;
   EventEntry.prototype.save = originals.entrySave;
+  Invoice.findOne = originals.invoiceFindOne;
+  Invoice.create = originals.invoiceCreate;
   FestivalSettings.findOne = originals.settingsFindOne;
   FestivalSettings.updateOne = originals.settingsUpdateOne;
   Notification.create = originals.notificationCreate;
+  AuditRecord.create = originals.auditCreate;
   Team.findById = originals.teamFindById;
   Team.findOne = originals.teamFindOne;
   Team.prototype.save = originals.teamSave;
@@ -399,7 +437,6 @@ test("promotions order events by fee descending, then event code as text ascendi
     3,
   );
   const result = await waitlistService.settleWaitlists();
-  const settledAt = Date.now();
   assert.deepEqual(result.promotedEntryIds, [
     String(queueEntries[2]._id),
     String(queueEntries[1]._id),
@@ -409,13 +446,20 @@ test("promotions order events by fee descending, then event code as text ascendi
   for (const [index, entry] of queueEntries.entries()) {
     assert.equal(entry.status, "confirmed");
     assert.ok(entry.confirmedAt instanceof Date);
-    assert.ok(entry.confirmedAt.getTime() <= settledAt);
+    assert.equal(entry.confirmedAt.getTime(), settings.festivalClock.getTime());
     assert.equal(String(entry._id), originalQueueDetails[index].id);
     assert.equal(
       entry.submittedAt.getTime(),
       originalQueueDetails[index].submittedAt,
     );
+    const invoice = [...invoices.values()].find(
+      (record) => String(record.entry) === String(entry._id),
+    );
+    assert.ok(invoice);
+    assert.equal(invoice.confirmedAt.getTime(), entry.confirmedAt.getTime());
+    assert.equal(invoice.discountPercent, 0);
   }
+  assert.equal(invoices.size, 3);
   for (const entry of existingEntries) {
     assert.equal(entry.status, "confirmed");
   }
@@ -423,6 +467,12 @@ test("promotions order events by fee descending, then event code as text ascendi
     [...notifications.values()].filter((notice) => notice.action === "entry_promoted").length,
     3,
   );
+  const systemPromotions = [...auditRecords.values()].filter(
+    (audit) => audit.action === "waitlist_promoted",
+  );
+  assert.equal(systemPromotions.length, 3);
+  assert.ok(systemPromotions.every((audit) => audit.actorType === "system"));
+  assert.ok(systemPromotions.every((audit) => audit.actor == null));
 });
 
 test("within an event, division outranks submission time and time orders entries within a division", async () => {
@@ -508,6 +558,35 @@ test("blocked high-priority entries retain their queue position while eligible e
   assert.equal(blockedEntry.submittedAt.getTime(), blockedAt.getTime());
   assert.equal(blockedEntry.priorityDivision, "A");
   assert.equal(eligibleEntry.status, "confirmed");
+});
+
+test("waitlist promotion skips entrants with another overlapping confirmed session", async () => {
+  const queued = createParticipant("Schedule Blocked Entrant");
+  const event = createEvent({ eventCode: "SCHEDULE1", capacity: 2 });
+  const competingEvent = createEvent({ eventCode: "SCHEDULE2", capacity: 2 });
+  for (const scheduledEvent of [event, competingEvent]) {
+    scheduledEvent.programState = "scheduled";
+    scheduledEvent.programDay = "2027-06-01";
+    scheduledEvent.sessionStartsAt = new Date("2027-06-01T04:00:00.000Z");
+    scheduledEvent.sessionEndsAt = new Date("2027-06-01T05:00:00.000Z");
+    scheduledEvent.scheduleVersion = 1;
+  }
+  await addEntry({
+    event: competingEvent,
+    participant: queued,
+    status: "confirmed",
+  });
+  const waitingEntry = await addEntry({
+    event,
+    participant: queued,
+    submittedAt: new Date("2027-06-01T09:00:00.000Z"),
+  });
+
+  const result = await waitlistService.settleWaitlists();
+  assert.equal(result.promoted, 0);
+  assert.equal(waitingEntry.status, "waitlisted");
+  assert.equal(waitingEntry.submittedAt.toISOString(), "2027-06-01T09:00:00.000Z");
+  assert.equal(notifications.size, 0);
 });
 
 test("a blocked team claim checks every member and does not prevent other eligible promotions", async () => {
@@ -619,6 +698,8 @@ test("full or closed events are not promoted, and no existing confirmation is di
     capacity: 2,
     endsAt: new Date("2027-06-01T10:00:00.000Z"),
   });
+  const cancelled = createEvent({ eventCode: "CANCELLED1", capacity: 2 });
+  cancelled.status = "cancelled";
   const originalConfirmedAt = new Date("2027-06-01T09:10:00.000Z");
   const confirmed = await addEntry({
     event: full,
@@ -636,11 +717,17 @@ test("full or closed events are not promoted, and no existing confirmation is di
     participant: queued,
     submittedAt: new Date("2027-06-01T09:30:00.000Z"),
   });
+  const cancelledWaitlist = await addEntry({
+    event: cancelled,
+    participant: queued,
+    submittedAt: new Date("2027-06-01T09:40:00.000Z"),
+  });
 
   const result = await waitlistService.settleWaitlists();
   assert.equal(result.promoted, 0);
   assert.equal(fullWaitlist.status, "waitlisted");
   assert.equal(closedWaitlist.status, "waitlisted");
+  assert.equal(cancelledWaitlist.status, "waitlisted");
   assert.equal(confirmed.status, "confirmed");
   assert.equal(confirmed.confirmedAt.getTime(), originalConfirmedAt.getTime());
   assert.equal(notifications.size, 0);
@@ -662,4 +749,11 @@ test("settlement is idempotent under concurrent calls", async () => {
   assert.deepEqual(results.map((result) => result.promoted).sort(), [0, 1]);
   assert.equal(entry.status, "confirmed");
   assert.equal(notifications.size, 1);
+  assert.equal(invoices.size, 1);
+  const invoice = [...invoices.values()][0];
+  assert.equal(String(invoice.entry), String(entry._id));
+  assert.equal(invoice.confirmedAt.getTime(), entry.confirmedAt.getTime());
+  assert.equal(invoice.amountDuePkr, 0);
+  assert.equal(invoice.balancePkr, 0);
+  assert.equal(invoice.status, "settled");
 });

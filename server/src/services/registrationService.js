@@ -8,6 +8,8 @@ const TeamInvitation = require("../models/TeamInvitation");
 const User = require("../models/User");
 const ApiError = require("../utils/ApiError");
 const waitlistService = require("./waitlistService");
+const { findParticipantScheduleConflicts } = require("./scheduleConflictService");
+const invoiceService = require("./invoiceService");
 
 const activeStatuses = ["confirmed", "waitlisted"];
 const maximumConfirmedEntries = 3;
@@ -257,7 +259,16 @@ async function registerEntry(eventId, input, user) {
       event: event._id,
       status: "confirmed",
     }).session(session);
-    const status = confirmedPlaces < event.capacity ? "confirmed" : "waitlisted";
+    const hasScheduleConflict =
+      (await findParticipantScheduleConflicts(
+        event,
+        [{ participantIds: entrant.participantIds }],
+        session,
+      )).length > 0;
+    const status =
+      confirmedPlaces < event.capacity && !hasScheduleConflict
+        ? "confirmed"
+        : "waitlisted";
     if (status === "confirmed") {
       for (const participantId of entrant.participantIds) {
         const existingConfirmedEntries = await confirmedCountFor(
@@ -287,9 +298,12 @@ async function registerEntry(eventId, input, user) {
       priorityDivision: entrant.priorityDivision,
       submittedAt: now,
       status,
-      confirmedAt: status === "confirmed" ? now : null,
+      confirmedAt: status === "confirmed" ? settings.festivalClock : null,
     });
     await entry.save({ session });
+    if (status === "confirmed") {
+      await invoiceService.createForConfirmedEntry(entry, event, session);
+    }
 
     if (entrant.team) {
       const team = await Team.findById(entrant.team).session(session);

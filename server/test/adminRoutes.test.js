@@ -133,6 +133,9 @@ test("admin user tools are denied to anonymous users and judges", async () => {
       },
     ],
     ["/api/events/stats", { headers: judgeHeaders }],
+    ["/api/reports/financial", { headers: judgeHeaders }],
+    ["/api/audit", { headers: judgeHeaders }],
+    ["/api/payments/history?entryId=000000000000000000000000", { headers: judgeHeaders }],
   ]) {
     const response = await fetch(`${baseUrl}${path}`, init);
     assert.equal(response.status, 403, `${path} should reject a judge`);
@@ -140,6 +143,8 @@ test("admin user tools are denied to anonymous users and judges", async () => {
 
   const anonymousStats = await fetch(`${baseUrl}/api/users/stats`);
   assert.equal(anonymousStats.status, 401);
+  assert.equal((await fetch(`${baseUrl}/api/reports/financial`)).status, 401);
+  assert.equal((await fetch(`${baseUrl}/api/audit`)).status, 401);
 });
 
 test("admins can create organizer and judge accounts and filter users by role", async () => {

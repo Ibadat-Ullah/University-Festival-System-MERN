@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const Event = require("../models/Event");
 const EventEntry = require("../models/EventEntry");
 const FestivalSettings = require("../models/FestivalSettings");
+const Venue = require("../models/Venue");
 const ApiError = require("../utils/ApiError");
 
 const maximumConfirmedEntries = 3;
@@ -31,6 +32,108 @@ async function getMyEntries(user) {
     entries,
     confirmedCount,
     remainingAllowance: Math.max(0, maximumConfirmedEntries - confirmedCount),
+  };
+}
+
+async function getMyTimetable(user) {
+  assertParticipant(user);
+  const entries = await EventEntry.find({
+    "roster.participant": user._id,
+    status: { $in: ["confirmed", "waitlisted"] },
+  }).sort({ submittedAt: 1, _id: 1 });
+  const eventIds = [...new Set(entries.map((entry) => idOf(entry.event)))];
+  const events = eventIds.length
+    ? await Event.find({ _id: { $in: eventIds } })
+    : [];
+  const eventsById = new Map(
+    events.map((event) => [String(event._id), event]),
+  );
+  const venueIds = [
+    ...new Set(
+      events
+        .filter((event) => event.programState === "scheduled" && event.venueRef)
+        .map((event) => String(event.venueRef)),
+    ),
+  ];
+  const venues = venueIds.length
+    ? await Venue.find({ _id: { $in: venueIds } }).select("_id code name")
+    : [];
+  const venuesById = new Map(
+    venues.map((venue) => [String(venue._id), venue]),
+  );
+  const timetableEntries = entries.map((entry) => {
+    const event = eventsById.get(idOf(entry.event));
+    if (!event) {
+      throw new ApiError(409, "A registration refers to an unavailable event");
+    }
+
+    let venue = null;
+    if (event.programState === "scheduled") {
+      venue = venuesById.get(String(event.venueRef));
+      if (!venue) {
+        throw new ApiError(
+          409,
+          "A scheduled event references a venue that is no longer available",
+        );
+      }
+    }
+
+    return {
+      entryId: idOf(entry._id),
+      status: entry.status,
+      submittedAt: entry.submittedAt,
+      confirmedAt: entry.confirmedAt,
+      teamName: entry.teamName,
+      event: {
+        _id: idOf(event._id),
+        eventCode: event.eventCode,
+        title: event.title,
+        description: event.description,
+        format: event.format,
+        status: event.status,
+        capacity: event.capacity,
+        feePkr: event.feePkr,
+        programState: event.programState,
+        programDay: event.programDay,
+        sessionStartsAt: event.sessionStartsAt,
+        sessionEndsAt: event.sessionEndsAt,
+        venue: venue
+          ? {
+              _id: idOf(venue._id),
+              code: venue.code,
+              name: venue.name,
+            }
+          : null,
+      },
+    };
+  });
+  const compareSession = (left, right) =>
+    left.event.programDay.localeCompare(right.event.programDay) ||
+    left.event.sessionStartsAt - right.event.sessionStartsAt ||
+    left.event.eventCode.localeCompare(right.event.eventCode);
+
+  const confirmedSessions = timetableEntries
+    .filter(
+      (entry) =>
+        entry.status === "confirmed" &&
+        entry.event.programState === "scheduled",
+    )
+    .sort(compareSession);
+  const waitingListEntries = timetableEntries
+    .filter((entry) => entry.status === "waitlisted")
+    .sort((left, right) => left.submittedAt - right.submittedAt);
+  const unscheduledCommitments = timetableEntries
+    .filter(
+      (entry) =>
+        entry.status === "confirmed" &&
+        entry.event.programState !== "scheduled",
+    )
+    .sort((left, right) => left.submittedAt - right.submittedAt);
+
+  return {
+    confirmedSessions,
+    waitingListEntries,
+    unscheduledCommitments,
   };
 }
 
@@ -155,6 +258,7 @@ async function getOwnedEventEntries(eventId, user) {
 
 module.exports = {
   getMyEntries,
+  getMyTimetable,
   getOwnedEventEntries,
   getRegistrationSummary,
 };

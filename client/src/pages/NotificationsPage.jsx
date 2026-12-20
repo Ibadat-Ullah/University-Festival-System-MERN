@@ -17,6 +17,8 @@ const actionLabels = {
   invitation_declined: 'Team invitation declined',
   invitation_revoked: 'Team invitation revoked',
   invitation_expired: 'Team invitation expired',
+  event_allocated: 'Event session scheduled',
+  event_rescheduled: 'Event session updated',
 }
 
 function formatDate(value) {
@@ -77,7 +79,7 @@ function NotificationsPage() {
       <PageHeader
         eyebrow="Participant"
         title="Notifications"
-        description="Invitation updates, registration decisions, promotions, withdrawals, and expiry notices."
+        description="Invitation updates, registration decisions, schedule changes, promotions, withdrawals, and expiry notices."
         actions={
           <span className="rounded-full bg-teal-50 px-3 py-1.5 text-sm font-semibold text-teal-800">
             {data?.unreadCount ?? 0} unread

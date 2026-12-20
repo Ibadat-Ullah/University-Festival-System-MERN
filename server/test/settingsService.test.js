@@ -25,7 +25,7 @@ let clockBoundaries;
 
 function query(value) {
   const result = {
-    select: async () => value,
+    select: () => result,
     session: () => result,
     sort: () => result,
     then(resolve, reject) {
@@ -199,6 +199,23 @@ test("date changes that exclude existing events are rejected", async () => {
     {
       startsAt: new Date("2027-07-02T10:00:00.000Z"),
       endsAt: new Date("2027-07-02T11:00:00.000Z"),
+    },
+  ];
+  await assert.rejects(
+    settingsService.updateSettings(
+      { festivalStartDate: "2027-07-02" },
+      { id: new mongoose.Types.ObjectId() },
+    ),
+    (error) => error.statusCode === 409,
+  );
+});
+
+test("date changes cannot exclude a scheduled festival session", async () => {
+  matchingEvents = [
+    {
+      startsAt: new Date("2027-06-01T10:00:00.000Z"),
+      endsAt: new Date("2027-06-01T11:00:00.000Z"),
+      programDay: "2027-07-01",
     },
   ];
   await assert.rejects(

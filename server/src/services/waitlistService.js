@@ -3,9 +3,12 @@ const Event = require("../models/Event");
 const EventEntry = require("../models/EventEntry");
 const FestivalSettings = require("../models/FestivalSettings");
 const Notification = require("../models/Notification");
+const AuditRecord = require("../models/AuditRecord");
 const Team = require("../models/Team");
 const User = require("../models/User");
 const ApiError = require("../utils/ApiError");
+const { findParticipantScheduleConflicts } = require("./scheduleConflictService");
+const invoiceService = require("./invoiceService");
 
 const maximumConfirmedEntries = 3;
 
@@ -117,18 +120,39 @@ async function findEligibleEntry(
         break;
       }
     }
+    if (
+      eligible &&
+      (await findParticipantScheduleConflicts(
+        event,
+        [
+          {
+            entryId: entry._id,
+            participantIds: entry.roster.map(({ participant }) => participant),
+          },
+        ],
+        session,
+      )).length
+    ) {
+      eligible = false;
+    }
     if (eligible) return entry;
   }
   return null;
 }
 
-async function promoteEntry(entry, event, session, confirmedCountCache) {
+async function promoteEntry(
+  entry,
+  event,
+  session,
+  confirmedCountCache,
+  festivalClock,
+) {
   const previousSubmittedAt = entry.submittedAt?.getTime();
   const previousPriorityDivision = entry.priorityDivision;
-  const now = new Date();
   entry.status = "confirmed";
-  entry.confirmedAt = now;
+  entry.confirmedAt = festivalClock;
   await entry.save({ session });
+  await invoiceService.createForConfirmedEntry(entry, event, session);
 
   if (
     entry.submittedAt?.getTime() !== previousSubmittedAt ||
@@ -161,6 +185,24 @@ async function promoteEntry(entry, event, session, confirmedCountCache) {
     dedupeKey: `event-entry:${String(entry._id)}:entry_promoted:${String(participant)}`,
   }));
   await Notification.create(notices, { session });
+  await AuditRecord.create(
+    [
+      {
+        event: event._id,
+        eventCode: entry.eventCode,
+        action: "waitlist_promoted",
+        actorType: "system",
+        actor: null,
+        festivalAt: festivalClock,
+        relatedModel: "EventEntry",
+        relatedRecord: entry._id,
+        before: { status: "waitlisted" },
+        after: { status: "confirmed", confirmedAt: festivalClock },
+        idempotencyKey: `waitlist-promoted:${String(entry._id)}:${festivalClock.toISOString()}`,
+      },
+    ],
+    { session },
+  );
 
   for (const { participant } of entry.roster) {
     const key = String(participant);
@@ -214,6 +256,7 @@ async function settleWaitlistsInSession(session) {
       nextPromotion.event,
       session,
       confirmedCountCache,
+      settings.festivalClock,
     );
     promotedEntryIds.push(String(nextPromotion.entry._id));
   }

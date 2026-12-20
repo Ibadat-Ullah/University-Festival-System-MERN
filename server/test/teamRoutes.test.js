@@ -16,6 +16,7 @@ const authService = require("../src/services/authService");
 
 const originals = {
   eventFindById: Event.findById,
+  eventUpdateOne: Event.updateOne,
   entryExists: EventEntry.exists,
   entryFindById: EventEntry.findById,
   entryFindOne: EventEntry.findOne,
@@ -173,6 +174,23 @@ test.before(async () => {
 
   mongoose.connection.transaction = (work) => work({});
   Event.findById = (id) => query(() => events.get(String(id)) || null);
+  Event.updateOne = async (filter, update) => {
+    const event = events.get(String(filter._id));
+    const clock = settings?.festivalClock;
+    if (
+      !event ||
+      event.status !== filter.status ||
+      !clock ||
+      event.startsAt > clock ||
+      event.endsAt <= clock
+    ) {
+      return { matchedCount: 0 };
+    }
+    event.registrationLockVersion =
+      (event.registrationLockVersion || 0) +
+      update.$inc.registrationLockVersion;
+    return { matchedCount: 1 };
+  };
   FestivalSettings.findOne = () => query(() => settings);
   EventEntry.exists = (filter) =>
     query(() => [...activeEntries.values()].some((entry) => matches(entry, filter)));
@@ -288,6 +306,7 @@ test.beforeEach(() => {
 test.after(async () => {
   await new Promise((resolve) => server.close(resolve));
   Event.findById = originals.eventFindById;
+  Event.updateOne = originals.eventUpdateOne;
   EventEntry.exists = originals.entryExists;
   EventEntry.findById = originals.entryFindById;
   EventEntry.findOne = originals.entryFindOne;

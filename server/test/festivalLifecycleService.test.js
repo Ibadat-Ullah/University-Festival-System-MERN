@@ -5,6 +5,8 @@ const test = require("node:test");
 const Event = require("../src/models/Event");
 const EventEntry = require("../src/models/EventEntry");
 const FestivalSettings = require("../src/models/FestivalSettings");
+const Invoice = require("../src/models/Invoice");
+const AuditRecord = require("../src/models/AuditRecord");
 const Notification = require("../src/models/Notification");
 const Team = require("../src/models/Team");
 const TeamInvitation = require("../src/models/TeamInvitation");
@@ -19,11 +21,14 @@ const originals = {
   entryFind: EventEntry.find,
   entryFindById: EventEntry.findById,
   entrySave: EventEntry.prototype.save,
+  invoiceFindOne: Invoice.findOne,
+  invoiceCreate: Invoice.create,
   settingsFindOne: FestivalSettings.findOne,
   settingsFindById: FestivalSettings.findById,
   settingsFindOneAndUpdate: FestivalSettings.findOneAndUpdate,
   settingsUpdateOne: FestivalSettings.updateOne,
   notificationCreate: Notification.create,
+  auditCreate: AuditRecord.create,
   teamFindById: Team.findById,
   teamFindOne: Team.findOne,
   teamSave: Team.prototype.save,
@@ -39,6 +44,8 @@ const entryStatuses = new Map();
 const teams = new Map();
 const invitations = new Map();
 const notifications = new Map();
+const invoices = new Map();
+const auditRecords = new Map();
 let settings;
 
 function valueFor(document, field) {
@@ -259,6 +266,23 @@ test.before(() => {
     });
   EventEntry.countDocuments = (filter) =>
     query([...entries.values()].filter((entry) => matches(entry, filter)).length);
+  Invoice.findOne = (filter) =>
+    query(
+      () =>
+        [...invoices.values()].find((invoice) =>
+          matches(invoice, filter),
+        ) || null,
+    );
+  Invoice.create = async (documents) => {
+    const created = [];
+    for (const document of documents) {
+      const invoice = new Invoice(document);
+      await invoice.validate();
+      invoices.set(invoice.id, invoice);
+      created.push(invoice);
+    }
+    return created;
+  };
   EventEntry.prototype.save = async function saveEntry(options = {}) {
     const previousStatus = entryStatuses.get(this.id);
     await this.validate();
@@ -308,6 +332,14 @@ test.before(() => {
     }
     return created;
   };
+  AuditRecord.create = async (documents) => {
+    const created = documents.map((document) => new AuditRecord(document));
+    for (const audit of created) {
+      await audit.validate();
+      auditRecords.set(audit.id, audit);
+    }
+    return created;
+  };
 });
 
 test.beforeEach(() => {
@@ -318,6 +350,8 @@ test.beforeEach(() => {
   teams.clear();
   invitations.clear();
   notifications.clear();
+  invoices.clear();
+  auditRecords.clear();
   settings = new FestivalSettings({
     festivalName: "Lifecycle Test",
     festivalStartDate: "2027-06-01",
@@ -333,11 +367,14 @@ test.after(() => {
   EventEntry.find = originals.entryFind;
   EventEntry.findById = originals.entryFindById;
   EventEntry.prototype.save = originals.entrySave;
+  Invoice.findOne = originals.invoiceFindOne;
+  Invoice.create = originals.invoiceCreate;
   FestivalSettings.findOne = originals.settingsFindOne;
   FestivalSettings.findById = originals.settingsFindById;
   FestivalSettings.findOneAndUpdate = originals.settingsFindOneAndUpdate;
   FestivalSettings.updateOne = originals.settingsUpdateOne;
   Notification.create = originals.notificationCreate;
+  AuditRecord.create = originals.auditCreate;
   Team.findById = originals.teamFindById;
   Team.findOne = originals.teamFindOne;
   Team.prototype.save = originals.teamSave;
@@ -480,6 +517,15 @@ test("clock crossings expire waitlists and invitations, unlock teams, promote st
   assert.equal(teamInvitation.resolvedAt.getTime(), closeFirst.getTime());
   assert.equal(promotedEntry.status, "confirmed");
   assert.equal(promotedEntry.confirmedAt instanceof Date, true);
+  const promotedInvoice = [...invoices.values()].find(
+    (invoice) => String(invoice.entry) === String(promotedEntry._id),
+  );
+  assert.ok(promotedInvoice);
+  assert.equal(
+    promotedInvoice.confirmedAt.getTime(),
+    promotedEntry.confirmedAt.getTime(),
+  );
+  assert.equal(promotedInvoice.status, "settled");
   assert.equal(expiredEntry.status, "expired");
   assert.equal(expiredEntry.expiredAt.getTime(), closeSecond.getTime());
   assert.equal(confirmedEntry.status, "confirmed");
@@ -502,6 +548,14 @@ test("clock crossings expire waitlists and invitations, unlock teams, promote st
         notice.createdAt.getTime() === closeFirst.getTime(),
     ),
   );
+  const systemExpires = [...auditRecords.values()].filter(
+    (audit) =>
+      audit.action === "waitlist_expired" ||
+      audit.action === "invitation_expired",
+  );
+  assert.ok(systemExpires.length >= 2);
+  assert.ok(systemExpires.every((audit) => audit.actorType === "system"));
+  assert.ok(systemExpires.every((audit) => audit.actor == null));
   assert.ok(
     [...notifications.values()].some(
       (notice) =>

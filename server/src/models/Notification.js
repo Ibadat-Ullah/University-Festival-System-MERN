@@ -11,6 +11,18 @@ const notificationActions = [
   "invitation_declined",
   "invitation_revoked",
   "invitation_expired",
+  "event_allocated",
+  "event_rescheduled",
+  "payment_submitted",
+  "payment_verified",
+  "payment_rejected",
+  "refund_entitlement_changed",
+  "refund_installment_paid",
+  "event_cancelled",
+  "attendance_opened",
+  "attendance_finalized",
+  "results_published",
+  "appeal_decided",
 ];
 
 const notificationSchema = new mongoose.Schema(

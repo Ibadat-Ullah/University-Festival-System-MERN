@@ -1,7 +1,9 @@
 const { randomBytes } = require("node:crypto");
 const Event = require("../models/Event");
+const EventJudgeAssignment = require("../models/EventJudgeAssignment");
 const ApiError = require("../utils/ApiError");
 const { deriveEventState, exceedsConcurrentLimit } = require("../utils/eventRules");
+const eventCancellationService = require("./eventCancellationService");
 const {
   getFestivalWindow,
   isMinuteAligned,
@@ -32,6 +34,17 @@ const eventSorts = {
   feeDesc: { feePkr: -1, eventCode: -1 },
 };
 
+function judgeAssignmentVersionCondition(version = 0) {
+  return version
+    ? { judgeAssignmentVersion: version }
+    : {
+        $or: [
+          { judgeAssignmentVersion: 0 },
+          { judgeAssignmentVersion: { $exists: false } },
+        ],
+      };
+}
+
 async function listEvents({
   user,
   search,
@@ -57,9 +70,13 @@ async function listEvents({
     festivalClock,
   });
 
-  const matchingEvents = await Event.find(query)
+  let eventQuery = Event.find(query)
     .populate("createdBy", "name email role")
     .populate("festival", "festivalName timezone currency");
+  if (user?.role === "organizer") {
+    eventQuery = eventQuery.populate("venueRef", "code name seatCount");
+  }
+  const matchingEvents = await eventQuery;
   const orderedEvents = sortEvents(matchingEvents, sort, comparisonClock);
   const total = orderedEvents.length;
   const events = orderedEvents.slice(
@@ -68,7 +85,7 @@ async function listEvents({
   );
 
   return {
-    events: events.map((event) => presentEvent(event, comparisonClock)),
+    events: events.map((event) => presentEvent(event, comparisonClock, user)),
     pagination: {
       page: pageNumber,
       limit: pageSize,
@@ -135,7 +152,15 @@ function buildEventQuery({
         : { $or: [{ status: "published" }, { createdBy: user.id }] },
     );
   } else if (user?.role !== "admin") {
-    conditions.push({ status: "published" });
+    conditions.push({
+      $or: [
+        { status: "published" },
+        {
+          status: "cancelled",
+          cancellationRecord: { $ne: null },
+        },
+      ],
+    });
   }
 
   if (format) {
@@ -232,13 +257,14 @@ async function getEvent(id, user) {
   const [event, settings] = await Promise.all([
     Event.findById(id)
       .populate("createdBy", "name email role")
-      .populate("festival", "festivalName timezone currency"),
+      .populate("festival", "festivalName timezone currency")
+      .populate("venueRef", "code name"),
     ensureDefaultSettings(),
   ]);
   if (!event || !canReadEvent(event, user)) {
     throw new ApiError(404, "Event not found");
   }
-  return presentEvent(event, settings.festivalClock);
+  return presentEvent(event, settings.festivalClock, user);
 }
 
 async function createEvent(input, user) {
@@ -264,6 +290,9 @@ async function updateEvent(id, input, user) {
   const event = await Event.findById(id);
   if (!event) throw new ApiError(404, "Event not found");
   assertEventOwner(event, user);
+  if (event.status === "cancelled") {
+    throw new ApiError(409, "Cancelled events cannot be changed");
+  }
   const settings = await ensureDefaultSettings();
 
   if (
@@ -311,6 +340,47 @@ async function updateEvent(id, input, user) {
       event.createdBy,
       event.id,
     );
+  }
+
+  const allocationTermsChanged =
+    (values.format !== undefined && values.format !== event.format) ||
+    (values.capacity !== undefined && values.capacity !== event.capacity) ||
+    (values.venue !== undefined && values.venue !== event.venue);
+  if (
+    values.format === "Workshop" &&
+    event.format !== "Workshop" &&
+    (await EventJudgeAssignment.exists({
+      event: event._id,
+      state: "active",
+    }))
+  ) {
+    throw new ApiError(
+      409,
+      "Remove judge assignments before changing a competition to a workshop",
+    );
+  }
+  if (event.programState === "scheduled" && allocationTermsChanged) {
+    throw new ApiError(
+      409,
+      "Event venue, format, and capacity cannot change after its first schedule",
+    );
+  }
+  if (event.programState === "unscheduled" && allocationTermsChanged) {
+    const updatedEvent = await Event.findOneAndUpdate(
+      {
+        _id: event._id,
+        createdBy: event.createdBy,
+        programState: "unscheduled",
+        scheduleVersion: event.scheduleVersion,
+        ...judgeAssignmentVersionCondition(event.judgeAssignmentVersion || 0),
+      },
+      { $set: values },
+      { new: true, runValidators: true },
+    );
+    if (!updatedEvent) {
+      throw new ApiError(409, "Event changed while being updated; reload and retry");
+    }
+    return presentEvent(updatedEvent, settings.festivalClock);
   }
 
   for (const [field, value] of Object.entries(values)) {
@@ -364,37 +434,52 @@ async function unpublishEvent(id, user) {
   return presentEvent(updatedEvent, settings.festivalClock);
 }
 
-async function cancelEvent(id, user) {
-  const event = await Event.findById(id);
-  if (!event) throw new ApiError(404, "Event not found");
-  assertEventOwner(event, user);
-  if (event.status === "cancelled") {
-    throw new ApiError(409, "Event is already cancelled");
-  }
-  const settings = await ensureDefaultSettings();
-  if (
-    event.status === "published" &&
-    settings.festivalClock >= event.startsAt
-  ) {
-    throw new ApiError(409, "Events cannot be cancelled after registration opens");
-  }
-
-  event.status = "cancelled";
-  const cancelledEvent = await event.save();
-  return presentEvent(cancelledEvent, settings.festivalClock);
+async function cancelEvent(id, input, user) {
+  const result = await eventCancellationService.cancelEvent(id, input, user);
+  return {
+    event: presentEvent(result.event, result.festivalClock, user),
+    replayed: result.replayed,
+  };
 }
 
 async function deleteEvent(id, user) {
   const event = await Event.findById(id);
   if (!event) throw new ApiError(404, "Event not found");
   assertEventOwner(event, user);
+  if (event.status === "cancelled") {
+    throw new ApiError(409, "Cancelled events cannot be deleted");
+  }
+  if (event.programState === "scheduled") {
+    throw new ApiError(409, "Scheduled events cannot be deleted");
+  }
   if (event.status === "published") {
     const settings = await ensureDefaultSettings();
     if (settings.festivalClock >= event.startsAt) {
       throw new ApiError(409, "Events cannot be deleted after registration opens");
     }
   }
-  await event.deleteOne();
+  if (
+    await EventJudgeAssignment.exists({
+      event: event._id,
+      state: "active",
+    })
+  ) {
+    throw new ApiError(
+      409,
+      "Clear active judge assignments before deleting an event",
+    );
+  }
+  const deleted = await Event.deleteOne({
+    _id: event._id,
+    createdBy: event.createdBy,
+    status: event.status,
+    programState: "unscheduled",
+    scheduleVersion: event.scheduleVersion,
+    ...judgeAssignmentVersionCondition(event.judgeAssignmentVersion || 0),
+  });
+  if (deleted.deletedCount !== 1) {
+    throw new ApiError(409, "Event changed while being deleted; reload and retry");
+  }
 }
 
 async function validateWorkshopOverlap(candidate, ownerId, excludeId) {
@@ -433,15 +518,20 @@ function assertEventOwner(event, user) {
 
 function canReadEvent(event, user) {
   if (event.status === "published") return true;
+  if (event.status === "cancelled" && event.cancellationRecord) return true;
   if (!user || !managerRoles.includes(user.role)) return false;
   if (user.role === "admin") return true;
   const ownerId = event.createdBy?._id || event.createdBy;
   return ownerId.toString() === user.id;
 }
 
-function presentEvent(event, festivalClock) {
+function presentEvent(event, festivalClock, user) {
   const result = event.toObject();
   result.state = deriveEventState(result, festivalClock);
+  if (result.cancellationRecord) {
+    delete result.cancellationRecord.idempotencyKey;
+    if (user?.role !== "admin") delete result.cancellationRecord.actor;
+  }
   return result;
 }
 

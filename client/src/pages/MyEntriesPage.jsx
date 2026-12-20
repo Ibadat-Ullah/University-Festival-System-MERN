@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import Button from '../components/Button.jsx'
 import Card from '../components/Card.jsx'
 import PageHeader from '../components/PageHeader.jsx'
+import PaymentStatement from '../components/PaymentStatement.jsx'
 import StatusBadge from '../components/StatusBadge.jsx'
 import useAuth from '../contexts/useAuth.js'
 import { fetchMyEntries, withdrawEntry } from '../services/task2.js'
@@ -13,7 +14,9 @@ function MyEntriesPage() {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState('')
+  const [statementEntryId, setStatementEntryId] = useState('')
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
 
   const loadEntries = useCallback(async () => {
     try {
@@ -52,11 +55,13 @@ function MyEntriesPage() {
   }, [])
 
   async function handleWithdraw(entry) {
-    if (!window.confirm(`Withdraw your entry for ${entry.eventCode}?`)) return
+    if (!window.confirm(`Withdraw your entry for ${entry.eventCode}? Voluntary withdrawal refunds 70% of verified payments; any outstanding balance and pending payment will be voided.`)) return
     setBusyId(entry._id)
     setError('')
+    setNotice('')
     try {
       await withdrawEntry(entry._id)
+      setNotice('Entry withdrawn. Its refund entitlement and remaining amount are shown in the entry statement.')
       await loadEntries()
     } catch (requestError) {
       setError(
@@ -81,6 +86,7 @@ function MyEntriesPage() {
         }
       />
       {error && <p className="mb-5 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800" role="alert">{error}</p>}
+      {notice && <p className="mb-5 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800" role="status">{notice}</p>}
       {loading ? (
         <p className="py-12 text-center text-sm text-slate-500">Loading registration history…</p>
       ) : (
@@ -102,34 +108,51 @@ function MyEntriesPage() {
                   ? String(entry.roster?.[0]?.participant) === currentUserId
                   : String(entry.captain) === currentUserId
                 return (
-                <Card className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between" key={entry._id}>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Link className="font-bold text-navy-950 hover:text-teal-700" to={`/events/${entry.event}`}>
-                        {entry.eventCode}
-                      </Link>
-                      <StatusBadge state={entry.status} />
-                      {entry.teamName && <span className="text-sm text-slate-600">{entry.teamName}</span>}
+                <Card className="p-5" key={entry._id}>
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link className="font-bold text-navy-950 hover:text-teal-700" to={`/events/${entry.event}`}>
+                          {entry.eventCode}
+                        </Link>
+                        <StatusBadge state={entry.status} />
+                        {entry.teamName && <span className="text-sm text-slate-600">{entry.teamName}</span>}
+                      </div>
+                      <p className="mt-2 text-sm text-slate-600">
+                        Submitted {formatKarachiDate(entry.submittedAt)}
+                        {entry.confirmedAt ? ` · Confirmed ${formatKarachiDate(entry.confirmedAt)}` : ''}
+                      </p>
+                      {entry.withdrawal?.reason && (
+                        <p className="mt-1 text-sm text-slate-600">Withdrawal reason: {entry.withdrawal.reason}</p>
+                      )}
+                      <p className="mt-2 text-xs text-slate-500">
+                        {entry.roster?.map((member) => member.name).join(', ')}
+                      </p>
                     </div>
-                    <p className="mt-2 text-sm text-slate-600">
-                      Submitted {formatKarachiDate(entry.submittedAt)}
-                      {entry.confirmedAt ? ` · Confirmed ${formatKarachiDate(entry.confirmedAt)}` : ''}
-                    </p>
-                    {entry.withdrawal?.reason && (
-                      <p className="mt-1 text-sm text-slate-600">Withdrawal reason: {entry.withdrawal.reason}</p>
-                    )}
-                    <p className="mt-2 text-xs text-slate-500">
-                      {entry.roster?.map((member) => member.name).join(', ')}
-                    </p>
+                    <div className="flex shrink-0 flex-wrap gap-2">
+                      {canWithdraw && ['confirmed', 'waitlisted'].includes(entry.status) && (
+                        <Button
+                          disabled={busyId === entry._id}
+                          onClick={() => handleWithdraw(entry)}
+                          variant="danger"
+                        >
+                          {busyId === entry._id ? 'Withdrawing…' : 'Withdraw'}
+                        </Button>
+                      )}
+                      {entry.confirmedAt && (
+                        <Button
+                          onClick={() => setStatementEntryId(
+                            statementEntryId === entry._id ? '' : entry._id,
+                          )}
+                          variant="secondary"
+                        >
+                          {statementEntryId === entry._id ? 'Hide statement' : 'View statement'}
+                        </Button>
+                      )}
+                    </div>
                   </div>
-                  {canWithdraw && ['confirmed', 'waitlisted'].includes(entry.status) && (
-                    <Button
-                      disabled={busyId === entry._id}
-                      onClick={() => handleWithdraw(entry)}
-                      variant="danger"
-                    >
-                      {busyId === entry._id ? 'Withdrawing…' : 'Withdraw'}
-                    </Button>
+                  {statementEntryId === entry._id && (
+                    <PaymentStatement entryId={entry._id} />
                   )}
                 </Card>
                 )

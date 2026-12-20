@@ -5,10 +5,16 @@ const test = require("node:test");
 process.env.JWT_SECRET = "test-jwt-secret-with-more-than-thirty-two-characters";
 
 const app = require("../src/app");
+const AuditRecord = require("../src/models/AuditRecord");
 const Event = require("../src/models/Event");
 const EventEntry = require("../src/models/EventEntry");
 const FestivalSettings = require("../src/models/FestivalSettings");
+const Invoice = require("../src/models/Invoice");
 const Notification = require("../src/models/Notification");
+const PaymentSubmission = require("../src/models/PaymentSubmission");
+const PaymentVerification = require("../src/models/PaymentVerification");
+const RefundEntitlement = require("../src/models/RefundEntitlement");
+const RefundInstallment = require("../src/models/RefundInstallment");
 const Team = require("../src/models/Team");
 const TeamInvitation = require("../src/models/TeamInvitation");
 const User = require("../src/models/User");
@@ -25,6 +31,17 @@ const originals = {
   entryFind: EventEntry.find,
   entryFindById: EventEntry.findById,
   entrySave: EventEntry.prototype.save,
+  invoiceFindOne: Invoice.findOne,
+  invoiceCreate: Invoice.create,
+  invoiceSave: Invoice.prototype.save,
+  paymentFindOne: PaymentSubmission.findOne,
+  paymentFindOneAndUpdate: PaymentSubmission.findOneAndUpdate,
+  paymentVerificationCreate: PaymentVerification.create,
+  refundEntitlementFindOne: RefundEntitlement.findOne,
+  refundEntitlementFind: RefundEntitlement.find,
+  refundEntitlementCreate: RefundEntitlement.create,
+  refundInstallmentFind: RefundInstallment.find,
+  auditCreate: AuditRecord.create,
   settingsFindOne: FestivalSettings.findOne,
   settingsUpdateOne: FestivalSettings.updateOne,
   notificationCreate: Notification.create,
@@ -51,6 +68,12 @@ const entryStatuses = new Map();
 const teams = new Map();
 const invitations = new Map();
 const notifications = new Map();
+const invoices = new Map();
+const paymentSubmissions = new Map();
+const refundEntitlements = new Map();
+const refundInstallments = new Map();
+const paymentVerifications = new Map();
+const auditRecords = new Map();
 let settings;
 let transactionTail = Promise.resolve();
 let server;
@@ -163,7 +186,12 @@ function participant(name, email, role = "participant", division = "A") {
   return account;
 }
 
-function createEvent({ format = "Workshop", capacity = 10, status = "published" } = {}) {
+function createEvent({
+  format = "Workshop",
+  capacity = 10,
+  status = "published",
+  feePkr = 100,
+} = {}) {
   const event = new Event({
     eventCode: `EVT${new mongoose.Types.ObjectId().toString().slice(-8).toUpperCase()}`,
     title: `${format} Registration Test`,
@@ -173,7 +201,7 @@ function createEvent({ format = "Workshop", capacity = 10, status = "published" 
     endsAt: new Date("2027-06-02T10:00:00.000Z"),
     venue: "Lab",
     capacity,
-    feePkr: 100,
+    feePkr,
     status,
     createdBy: new mongoose.Types.ObjectId(),
     festival: settings._id,
@@ -289,6 +317,92 @@ test.before(async () => {
     query(() => [...entries.values()].filter((entry) => matches(entry, filter)));
   EventEntry.countDocuments = (filter) =>
     query(() => [...entries.values()].filter((entry) => matches(entry, filter)).length);
+  Invoice.findOne = (filter) =>
+    query(() =>
+      [...invoices.values()].find((invoice) => matches(invoice, filter)) || null,
+    );
+  Invoice.create = async (documents) => {
+    const created = [];
+    for (const document of documents) {
+      const invoice = new Invoice(document);
+      await invoice.validate();
+      invoices.set(invoice.id, invoice);
+      created.push(invoice);
+    }
+    return created;
+  };
+  Invoice.prototype.save = async function saveInvoice() {
+    await this.validate();
+    this.isNew = false;
+    this.$__reset();
+    invoices.set(this.id, this);
+    return this;
+  };
+  PaymentSubmission.findOne = (filter) =>
+    query(() =>
+      [...paymentSubmissions.values()].find((submission) =>
+        matches(submission, filter),
+      ) || null,
+    );
+  PaymentSubmission.findOneAndUpdate = (filter, update) =>
+    query(async () => {
+      const submission = [...paymentSubmissions.values()].find((item) =>
+        matches(item, filter),
+      );
+      if (!submission) return null;
+      submission.set(update.$set);
+      await submission.validate();
+      paymentSubmissions.set(submission.id, submission);
+      return submission;
+    });
+  PaymentVerification.create = async (documents) => {
+    const created = [];
+    for (const document of documents) {
+      const verification = new PaymentVerification(document);
+      await verification.validate();
+      paymentVerifications.set(verification.id, verification);
+      created.push(verification);
+    }
+    return created;
+  };
+  RefundEntitlement.findOne = (filter) =>
+    query(() =>
+      [...refundEntitlements.values()].find((entitlement) =>
+        matches(entitlement, filter),
+      ) || null,
+    );
+  RefundEntitlement.find = (filter) =>
+    query(() =>
+      [...refundEntitlements.values()].filter((entitlement) =>
+        matches(entitlement, filter),
+      ),
+    );
+  RefundEntitlement.create = async (documents) => {
+    const created = [];
+    for (const document of documents) {
+      const entitlement = new RefundEntitlement(document);
+      await entitlement.validate();
+      refundEntitlements.set(entitlement.id, entitlement);
+      created.push(entitlement);
+    }
+    return created;
+  };
+  RefundInstallment.find = (filter) =>
+    query(() =>
+      [...refundInstallments.values()].filter((installment) =>
+        matches(installment, filter),
+      ),
+    );
+  AuditRecord.create = async (documents) => {
+    const created = [];
+    for (const document of documents) {
+      const audit = new AuditRecord(document);
+      await audit.validate();
+      auditRecords.set(audit.id, audit);
+      created.push(audit);
+    }
+    return created;
+  };
   EventEntry.findById = (id) =>
     query(() => {
       const current = entries.get(String(id));
@@ -393,6 +507,12 @@ test.beforeEach(() => {
   teams.clear();
   invitations.clear();
   notifications.clear();
+  invoices.clear();
+  paymentSubmissions.clear();
+  refundEntitlements.clear();
+  refundInstallments.clear();
+  paymentVerifications.clear();
+  auditRecords.clear();
   transactionTail = Promise.resolve();
   settings = new FestivalSettings({
     festivalName: "Registration Test Festival",
@@ -421,6 +541,17 @@ test.after(async () => {
   EventEntry.find = originals.entryFind;
   EventEntry.findById = originals.entryFindById;
   EventEntry.prototype.save = originals.entrySave;
+  Invoice.findOne = originals.invoiceFindOne;
+  Invoice.create = originals.invoiceCreate;
+  Invoice.prototype.save = originals.invoiceSave;
+  PaymentSubmission.findOne = originals.paymentFindOne;
+  PaymentSubmission.findOneAndUpdate = originals.paymentFindOneAndUpdate;
+  PaymentVerification.create = originals.paymentVerificationCreate;
+  RefundEntitlement.findOne = originals.refundEntitlementFindOne;
+  RefundEntitlement.find = originals.refundEntitlementFind;
+  RefundEntitlement.create = originals.refundEntitlementCreate;
+  RefundInstallment.find = originals.refundInstallmentFind;
+  AuditRecord.create = originals.auditCreate;
   FestivalSettings.findOne = originals.settingsFindOne;
   FestivalSettings.updateOne = originals.settingsUpdateOne;
   Notification.create = originals.notificationCreate;
@@ -467,10 +598,86 @@ test("registered participants can confirm individual workshops with immutable en
   assert.equal(entry.priorityDivision, "B");
   assert.ok(entry.submittedAt);
   assert.ok(entry.confirmedAt);
+  assert.equal(new Date(entry.confirmedAt).getTime(), settings.festivalClock.getTime());
   assert.equal(
     [...notifications.values()].filter((notice) => notice.action === "entry_confirmed").length,
     1,
   );
+  const invoice = [...invoices.values()].find(
+    (record) => String(record.entry) === String(entry._id),
+  );
+  assert.ok(invoice);
+  assert.equal(invoice.baseFeePkr, event.feePkr);
+  const expectedEarlyDiscount =
+    2 * invoice.confirmedAt.getTime() <
+    event.startsAt.getTime() + event.endsAt.getTime();
+  assert.equal(invoice.discountPercent, expectedEarlyDiscount ? 10 : 0);
+  assert.equal(invoice.balancePkr, invoice.amountDuePkr);
+});
+
+test("invoice discount uses the festival clock at confirmation", async () => {
+  const user = [...users.values()].find((account) => account.email === "other@example.com");
+  settings.festivalClock = new Date("2027-06-02T00:00:00.000Z");
+  const event = createEvent();
+
+  const response = await request(`/api/events/${event.id}/entries`, user, "POST", {});
+  assert.equal(response.status, 201);
+  const { entry } = await response.json();
+  const invoice = [...invoices.values()].find(
+    (record) => String(record.entry) === String(entry._id),
+  );
+
+  assert.equal(entry.confirmedAt, settings.festivalClock.toISOString());
+  assert.equal(invoice.confirmedAt.getTime(), settings.festivalClock.getTime());
+  assert.equal(invoice.discountPercent, 0);
+});
+
+test("registrations that overlap another confirmed session remain waitlisted", async () => {
+  const user = [...users.values()].find((account) => account.email === "workshop@example.com");
+  const event = createEvent({ capacity: 1 });
+  const competingEvent = createEvent();
+  const occupyingParticipant = [...users.values()].find(
+    (account) => account.email === "other@example.com",
+  );
+  historicalConfirmedEntry(occupyingParticipant._id, event._id);
+  for (const scheduledEvent of [event, competingEvent]) {
+    scheduledEvent.programState = "scheduled";
+    scheduledEvent.programDay = "2027-06-03";
+    scheduledEvent.sessionStartsAt = new Date("2027-06-03T04:00:00.000Z");
+    scheduledEvent.sessionEndsAt = new Date("2027-06-03T05:00:00.000Z");
+    scheduledEvent.scheduleVersion = 1;
+  }
+  historicalConfirmedEntry(user._id, competingEvent._id);
+
+  const response = await request(`/api/events/${event.id}/entries`, user, "POST", {});
+  assert.equal(response.status, 201);
+  const { entry } = await response.json();
+  assert.equal(entry.status, "waitlisted");
+  assert.equal(entry.confirmedAt, null);
+  assert.equal(
+    [...invoices.values()].some(
+      (invoice) => String(invoice.entry) === String(entry._id),
+    ),
+    false,
+  );
+});
+
+test("zero-fee confirmed entries receive an immediately settled invoice", async () => {
+  const user = [...users.values()].find((account) => account.email === "other@example.com");
+  const event = createEvent({ feePkr: 0 });
+  const response = await request(`/api/events/${event.id}/entries`, user, "POST", {});
+  assert.equal(response.status, 201);
+  const { entry } = await response.json();
+  const invoice = [...invoices.values()].find(
+    (record) => String(record.entry) === String(entry._id),
+  );
+  assert.ok(invoice);
+  assert.equal(invoice.baseFeePkr, 0);
+  assert.equal(invoice.discountPkr, 0);
+  assert.equal(invoice.amountDuePkr, 0);
+  assert.equal(invoice.verifiedAmountPkr, 0);
+  assert.equal(invoice.balancePkr, 0);
+  assert.equal(invoice.status, "settled");
 });
 
 test("participants can inspect entry history, allowance, and public event availability", async () => {
@@ -555,6 +762,7 @@ test("organizers can inspect owned-event ordered claims and current allowance bl
 
 test("participants can read notifications and persist their read state", async () => {
   const entrant = [...users.values()].find((account) => account.email === "workshop@example.com");
+  const otherParticipant = [...users.values()].find((account) => account.email === "other@example.com");
   const organizer = [...users.values()].find((account) => account.email === "organizer@example.com");
   const event = createEvent();
   const submitted = await request(`/api/events/${event.id}/entries`, entrant, "POST", {});
@@ -571,11 +779,25 @@ test("participants can read notifications and persist their read state", async (
   });
   await notification.validate();
   notifications.set(notification.id, notification);
+  const otherNotification = new Notification({
+    recipient: otherParticipant._id,
+    event: event._id,
+    eventCode: event.eventCode,
+    action: "entry_confirmed",
+    entry: entry._id,
+    dedupeKey: `other-inbox-test:${entry._id}`,
+  });
+  await otherNotification.validate();
+  notifications.set(otherNotification.id, otherNotification);
 
   const response = await request("/api/notifications", entrant, "GET");
   assert.equal(response.status, 200);
   const inbox = await response.json();
   assert.equal(inbox.unreadCount, 2);
+  assert.equal(
+    inbox.notifications.some((item) => String(item._id) === otherNotification.id),
+    false,
+  );
   const readResponse = await request(
     `/api/notifications/${notification.id}/read`,
     entrant,
@@ -584,6 +806,13 @@ test("participants can read notifications and persist their read state", async (
   );
   assert.equal(readResponse.status, 200);
   assert.ok(notifications.get(notification.id).readAt);
+  const forbiddenRead = await request(
+    `/api/notifications/${otherNotification.id}/read`,
+    entrant,
+    "PATCH",
+    {},
+  );
+  assert.equal(forbiddenRead.status, 404);
 
   const refreshed = await request("/api/notifications", entrant, "GET");
   assert.equal((await refreshed.json()).unreadCount, 1);
@@ -948,6 +1177,14 @@ test("a fresh registration promotes an eligible existing claim before taking the
   assert.equal(queuedEntry.id, originalQueueId);
   assert.equal(queuedEntry.submittedAt.getTime(), originalQueueTime);
   assert.ok(queuedEntry.confirmedAt);
+  const promotedInvoice = [...invoices.values()].find(
+    (invoice) => String(invoice.entry) === String(queuedEntry._id),
+  );
+  assert.ok(promotedInvoice);
+  assert.equal(
+    promotedInvoice.confirmedAt.getTime(),
+    queuedEntry.confirmedAt.getTime(),
+  );
   assert.equal(freshEntry.status, "waitlisted");
 });
 
@@ -987,7 +1224,14 @@ test("workshop entrants and event owners can withdraw before close with owner re
     { reason: "Changed plans" },
   );
   assert.equal(withdrawn.status, 200);
+  const withdrawalResult = await withdrawn.json();
   const updatedEntry = entries.get(entry.id);
+  const invoice = [...invoices.values()].find(
+    (record) => String(record.entry) === String(entry._id),
+  );
+  assert.equal(withdrawalResult.refund.entitlementPkr, 0);
+  assert.equal(invoice.status, "voided");
+  assert.equal(invoice.voidedBalancePkr, invoice.amountDuePkr);
   assert.equal(updatedEntry.status, "withdrawn");
   assert.equal(String(updatedEntry.withdrawal.actor), entrant.id);
   assert.equal(updatedEntry.withdrawal.reason, "Changed plans");
@@ -1038,9 +1282,98 @@ test("event owners can withdraw with a reason; participants cannot withdraw anot
     { reason: "Event logistics changed" },
   );
   assert.equal(ownerWithdraw.status, 200);
+  const withdrawalResult = await ownerWithdraw.json();
   assert.equal(entries.get(entry.id).status, "withdrawn");
   assert.equal(String(entries.get(entry.id).withdrawal.actor), owner.id);
   assert.equal(entries.get(entry.id).withdrawal.reason, "Event logistics changed");
+  assert.equal(withdrawalResult.refund.source, "organizer_withdrawal");
+  assert.equal(withdrawalResult.refund.entitlementPkr, 0);
+});
+
+test("voluntary withdrawal refunds 70% of verified funds, voids pending payment, and is idempotent", async () => {
+  const entrant = [...users.values()].find((account) => account.email === "other@example.com");
+  const event = createEvent({ feePkr: 100 });
+  const submitted = await request(`/api/events/${event.id}/entries`, entrant, "POST", {});
+  const entry = entries.get((await submitted.json()).entry._id);
+  const invoice = [...invoices.values()].find(
+    (record) => String(record.entry) === String(entry._id),
+  );
+  invoice.verifiedAmountPkr = 51;
+  invoice.balancePkr = invoice.amountDuePkr - invoice.verifiedAmountPkr;
+
+  const pendingPayment = new PaymentSubmission({
+    entry: entry._id,
+    invoice: invoice._id,
+    event: event._id,
+    payer: entrant._id,
+    reference: "pending-refund-test",
+    amountPkr: invoice.balancePkr,
+    idempotencyKey: "pending-refund-key",
+    status: "pending",
+    submittedAt: settings.festivalClock,
+  });
+  await pendingPayment.validate();
+  paymentSubmissions.set(pendingPayment.id, pendingPayment);
+
+  const first = await request(
+    `/api/entries/${entry.id}/withdraw`,
+    entrant,
+    "POST",
+    {},
+  );
+  assert.equal(first.status, 200);
+  const firstResult = await first.json();
+  assert.equal(firstResult.refund.source, "voluntary_withdrawal");
+  assert.equal(firstResult.refund.verifiedAmountPkr, 51);
+  assert.equal(firstResult.refund.entitlementPkr, 36);
+  assert.equal(firstResult.refund.remainingPkr, 36);
+  assert.equal(invoice.status, "voided");
+  assert.equal(invoice.voidedBalancePkr, invoice.amountDuePkr - 51);
+  assert.equal(paymentSubmissions.get(pendingPayment.id).status, "voided");
+  assert.equal(
+    [...paymentVerifications.values()][0].decision,
+    "voided",
+  );
+
+  const repeated = await request(
+    `/api/entries/${entry.id}/withdraw`,
+    entrant,
+    "POST",
+    {},
+  );
+  assert.equal(repeated.status, 200);
+  const repeatedResult = await repeated.json();
+  assert.equal(repeatedResult.refund.entitlementPkr, 36);
+  assert.equal(refundEntitlements.size, 1);
+});
+
+test("organizer withdrawal creates a full refund entitlement from verified payments", async () => {
+  const entrant = [...users.values()].find((account) => account.email === "other@example.com");
+  const owner = [...users.values()].find((account) => account.email === "organizer@example.com");
+  const event = createEvent({ feePkr: 100 });
+  event.createdBy = owner._id;
+  const submitted = await request(`/api/events/${event.id}/entries`, entrant, "POST", {});
+  const entry = entries.get((await submitted.json()).entry._id);
+  const invoice = [...invoices.values()].find(
+    (record) => String(record.entry) === String(entry._id),
+  );
+  invoice.verifiedAmountPkr = 37;
+  invoice.balancePkr = invoice.amountDuePkr - invoice.verifiedAmountPkr;
+
+  const response = await request(
+    `/api/entries/${entry.id}/withdraw`,
+    owner,
+    "POST",
+    { reason: "Venue became unavailable" },
+  );
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.refund.source, "organizer_withdrawal");
+  assert.equal(result.refund.entitlementPkr, 37);
+  assert.equal(
+    [...refundEntitlements.values()][0].verifiedAmountSnapshotPkr,
+    37,
+  );
 });
 
 test("withdrawal releases capacity for eligible claims and allows a fresh entry with a new ID", async () => {
@@ -1084,6 +1417,48 @@ test("withdrawal releases capacity for eligible claims and allows a fresh entry 
   const freshEntry = (await fresh.json()).entry;
   assert.notEqual(freshEntry._id, confirmedId);
   assert.equal(freshEntry.status, "waitlisted");
+});
+
+test("a later registration receives a separate entry invoice after the previous withdrawal", async () => {
+  const entrant = [...users.values()].find(
+    (account) => account.email === "workshop@example.com",
+  );
+  const event = createEvent({ format: "Workshop", capacity: 2 });
+  const firstResponse = await request(
+    `/api/events/${event.id}/entries`,
+    entrant,
+    "POST",
+    {},
+  );
+  const firstEntry = entries.get((await firstResponse.json()).entry._id);
+  const firstInvoice = [...invoices.values()].find(
+    (invoice) => String(invoice.entry) === String(firstEntry._id),
+  );
+
+  const withdrawalResponse = await request(
+    `/api/entries/${firstEntry.id}/withdraw`,
+    entrant,
+    "POST",
+    {},
+  );
+  assert.equal(withdrawalResponse.status, 200);
+
+  const secondResponse = await request(
+    `/api/events/${event.id}/entries`,
+    entrant,
+    "POST",
+    {},
+  );
+  assert.equal(secondResponse.status, 201);
+  const secondEntry = (await secondResponse.json()).entry;
+  const secondInvoice = [...invoices.values()].find(
+    (invoice) => String(invoice.entry) === String(secondEntry._id),
+  );
+
+  assert.notEqual(String(firstEntry._id), String(secondEntry._id));
+  assert.notEqual(String(firstInvoice._id), String(secondInvoice._id));
+  assert.equal(firstInvoice.status, "voided");
+  assert.equal(secondInvoice.status, "unpaid");
 });
 
 test("withdrawal is rejected at or after the stored registration closing time", async () => {

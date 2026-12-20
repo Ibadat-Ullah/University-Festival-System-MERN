@@ -1,6 +1,10 @@
 import {
+  Building2,
   CalendarDays,
   ClipboardList,
+  CreditCard,
+  FileText,
+  Award,
   LayoutDashboard,
   LogOut,
   Settings,
@@ -55,9 +59,12 @@ function AppLayout() {
   const navigation = [
     { to: '/', label: 'Home', icon: LayoutDashboard, end: true },
     { to: '/events', label: 'Events', icon: CalendarDays },
+    { to: '/program', label: 'Festival program', icon: CalendarDays },
+    { to: '/results', label: 'Results', icon: Award },
     ...(user?.role === 'participant'
       ? [
           { to: '/my-entries', label: 'My registrations', icon: Ticket },
+          { to: '/my-timetable', label: 'My timetable', icon: CalendarDays },
           { to: '/my-teams', label: 'My teams', icon: Users },
           { to: '/notifications', label: 'Notifications', icon: ClipboardList, badge: unreadCount },
           { to: '/profile', label: 'My profile', icon: UserRound },
@@ -73,6 +80,12 @@ function AppLayout() {
       ? [
           { to: '/users', label: 'Users', icon: Users },
           { to: '/settings', label: 'Festival settings', icon: Settings },
+          { to: '/admin/venues', label: 'Venues', icon: Building2 },
+          { to: '/admin/payments', label: 'Payments', icon: CreditCard },
+          { to: '/admin/refunds', label: 'Refunds', icon: CreditCard },
+          { to: '/admin/appeals', label: 'Appeals', icon: Award },
+          { to: '/admin/reports', label: 'Financial reports', icon: FileText },
+          { to: '/admin/audit', label: 'Audit history', icon: ClipboardList },
         ]
       : []),
     ...(user?.role === 'judge'

@@ -7,6 +7,7 @@ const Team = require("../models/Team");
 const User = require("../models/User");
 const ApiError = require("../utils/ApiError");
 const entryQueryService = require("./entryQueryService");
+const refundService = require("./refundService");
 
 const activeStatuses = ["confirmed", "waitlisted"];
 
@@ -107,7 +108,24 @@ async function withdrawEntry(entryId, input, user) {
     if (!event) throw new ApiError(409, "The entry's event no longer exists");
     const authorization = authorizeWithdrawal(entry, event, user, input.reason);
 
-    if (entry.status === "withdrawn") return entry;
+    if (entry.status === "withdrawn") {
+      const history = await refundService.getEntryRefundHistory(entry._id, session);
+      const currentEntitlement = history?.entitlements.find(
+        ({ state }) => state === "current",
+      );
+      return {
+        entry,
+        refund: currentEntitlement
+          ? {
+              source: currentEntitlement.source,
+              verifiedAmountPkr: currentEntitlement.verifiedAmountPkr,
+              entitlementPkr: currentEntitlement.entitlementPkr,
+              refundedPkr: history.refundedPkr,
+              remainingPkr: history.remainingPkr,
+            }
+          : null,
+      };
+    }
     if (!activeStatuses.includes(entry.status)) {
       throw new ApiError(409, "Only confirmed or waitlisted entries can be withdrawn");
     }
@@ -126,6 +144,19 @@ async function withdrawEntry(entryId, input, user) {
       entry.roster.map(({ participant }) => participant),
       session,
     );
+
+    const source = user.role === "organizer"
+      ? "organizer_withdrawal"
+      : "voluntary_withdrawal";
+    const refund = await refundService.createWithdrawalRefund({
+      entry,
+      event,
+      actor: authorization.actor,
+      source,
+      reason: authorization.reason,
+      festivalAt: settings.festivalClock,
+      session,
+    });
 
     entry.status = "withdrawn";
     entry.withdrawal = {
@@ -152,12 +183,27 @@ async function withdrawEntry(entryId, input, user) {
       dedupeKey: `event-entry:${String(entry._id)}:entry_withdrawn:${String(participant)}`,
     }));
     await Notification.create(notices, { session });
-    return entry;
+    return {
+      entry,
+      refund: refund
+        ? {
+            source,
+            verifiedAmountPkr: refund.entitlement.verifiedAmountSnapshotPkr,
+            entitlementPkr: refund.entitlement.entitlementPkr,
+            refundedPkr: refund.refundedPkr,
+            remainingPkr: Math.max(
+              0,
+              refund.entitlement.entitlementPkr - refund.refundedPkr,
+            ),
+          }
+        : null,
+    };
   });
 }
 
 module.exports = {
   getMyEntries: entryQueryService.getMyEntries,
+  getMyTimetable: entryQueryService.getMyTimetable,
   getOwnedEventEntries: entryQueryService.getOwnedEventEntries,
   getRegistrationSummary: entryQueryService.getRegistrationSummary,
   withdrawEntry,

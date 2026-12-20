@@ -38,20 +38,35 @@ function EventCard({ event }) {
           </p>
           <h2 className="mt-2 text-lg font-bold text-navy-950">{event.title}</h2>
         </div>
-        <StatusBadge state={event.state} />
+        <StatusBadge state={event.status === 'cancelled' ? 'Cancelled' : event.state} />
       </div>
       <p className="mt-3 line-clamp-3 flex-1 text-sm leading-6 text-slate-600">
         {event.description}
       </p>
       <div className="mt-5 space-y-2 border-t border-slate-100 pt-4 text-sm text-slate-600">
-        <p className="flex items-center gap-2">
-          <CalendarDays size={16} className="text-teal-700" aria-hidden="true" />
-          Registration closes {formatKarachiDate(event.endsAt)}
-        </p>
-        <p className="flex items-center gap-2">
-          <MapPin size={16} className="text-teal-700" aria-hidden="true" />
-          {event.venue}
-        </p>
+        {event.status === 'cancelled' ? (
+          <div className="rounded-lg bg-rose-50 px-3 py-2 text-rose-900">
+            <p className="font-semibold">
+              {event.cancellationRecord?.festivalAt
+                ? `Cancelled ${formatKarachiDate(event.cancellationRecord.festivalAt)}`
+                : 'Event cancelled'}
+            </p>
+            {event.cancellationRecord?.reason && (
+              <p className="mt-1 leading-5">{event.cancellationRecord.reason}</p>
+            )}
+          </div>
+        ) : (
+          <>
+            <p className="flex items-center gap-2">
+              <CalendarDays size={16} className="text-teal-700" aria-hidden="true" />
+              Registration closes {formatKarachiDate(event.endsAt)}
+            </p>
+            <p className="flex items-center gap-2">
+              <MapPin size={16} className="text-teal-700" aria-hidden="true" />
+              {event.venue}
+            </p>
+          </>
+        )}
         <p className="flex items-center gap-2">
           <Ticket size={16} className="text-teal-700" aria-hidden="true" />
           {event.format} · PKR {event.feePkr.toLocaleString('en-PK')}

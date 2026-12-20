@@ -6,26 +6,32 @@ process.env.JWT_SECRET = "test-jwt-secret-with-more-than-thirty-two-characters";
 
 const app = require("../src/app");
 const Event = require("../src/models/Event");
+const EventJudgeAssignment = require("../src/models/EventJudgeAssignment");
 const FestivalSettings = require("../src/models/FestivalSettings");
 const User = require("../src/models/User");
 const authService = require("../src/services/authService");
 const festivalLifecycleService = require("../src/services/festivalLifecycleService");
+const eventCancellationService = require("../src/services/eventCancellationService");
 const { startOfKarachiDay } = require("../src/utils/festivalTime");
 
 const originalTransaction = mongoose.connection.transaction;
 const originalAdvanceFestivalClock =
   festivalLifecycleService.advanceFestivalClock;
+const originalCancelEvent = eventCancellationService.cancelEvent;
 const originals = {
   eventCountDocuments: Event.countDocuments,
   eventCreate: Event.create,
+  eventDeleteOne: Event.deleteOne,
   eventExists: Event.exists,
   eventFind: Event.find,
   eventFindById: Event.findById,
+  assignmentExists: EventJudgeAssignment.exists,
   settingsFindOne: FestivalSettings.findOne,
   settingsFindOneAndUpdate: FestivalSettings.findOneAndUpdate,
   userFindById: User.findById,
 };
 const records = [];
+const activeJudgeAssignments = [];
 const accounts = [];
 const festivalStartDate = "2027-06-30";
 const firstFestivalDay = startOfKarachiDay(festivalStartDate);
@@ -373,6 +379,20 @@ test.before(async () => {
     await event.save();
     return event;
   };
+  Event.deleteOne = async (filter) => {
+    const index = records.findIndex((record) => matches(record, filter));
+    if (index < 0) return { deletedCount: 0 };
+    records.splice(index, 1);
+    return { deletedCount: 1 };
+  };
+  EventJudgeAssignment.exists = async (filter) =>
+    activeJudgeAssignments.find(
+      (assignment) =>
+        sameValue(assignment.event, filter.event) &&
+        assignment.state === filter.state,
+    )
+      ? { _id: new mongoose.Types.ObjectId() }
+      : null;
 
   server = app.listen(0);
   await new Promise((resolve) => server.once("listening", resolve));
@@ -383,14 +403,17 @@ test.after(async () => {
   await new Promise((resolve) => server.close(resolve));
   Event.countDocuments = originals.eventCountDocuments;
   Event.create = originals.eventCreate;
+  Event.deleteOne = originals.eventDeleteOne;
   Event.exists = originals.eventExists;
   Event.find = originals.eventFind;
   Event.findById = originals.eventFindById;
+  EventJudgeAssignment.exists = originals.assignmentExists;
   FestivalSettings.findOneAndUpdate = originals.settingsFindOneAndUpdate;
   FestivalSettings.findOne = originals.settingsFindOne;
   User.findById = originals.userFindById;
   festivalLifecycleService.advanceFestivalClock =
     originalAdvanceFestivalClock;
+  eventCancellationService.cancelEvent = originalCancelEvent;
   mongoose.connection.transaction = originalTransaction;
 });
 
@@ -537,6 +560,7 @@ test("event CRUD is owner-scoped and publishing transitions lock dates", async (
     method: "PATCH",
     body: { title: "Updated Workshop" },
   });
+
   assert.equal(updated.status, 200);
   assert.equal((await updated.json()).event.title, "Updated Workshop");
 
@@ -591,19 +615,93 @@ test("event CRUD is owner-scoped and publishing transitions lock dates", async (
   assert.equal(deleted.status, 204);
   assert.equal((await request(`/api/events/${body.event._id}`)).status, 404);
 
-  const cancelled = await createEvent(
+  const cancellationTarget = await createEvent(
     organizer,
-    "Cancelled Draft",
+    "Cancellation Target",
     new Date(festivalClock.getTime() + 50 * 60 * minute),
     new Date(festivalClock.getTime() + 51 * 60 * minute),
     "Competition",
   );
+  const cancellationPayload = {
+    reason: "Venue became unavailable",
+    idempotencyKey: "event-cancel-key-001",
+  };
+  const organizerCancel = await request(
+    `/api/events/${cancellationTarget.body.event._id}/cancel`,
+    { user: organizer, method: "POST", body: cancellationPayload },
+  );
+  assert.equal(organizerCancel.status, 403);
+
+  const cancellationEvent = records.find(
+    (event) => event.id === cancellationTarget.body.event._id,
+  );
+  cancellationEvent.status = "published";
+  eventCancellationService.cancelEvent = async (id, input, user) => {
+    assert.equal(String(id), String(cancellationEvent._id));
+    assert.deepEqual(input, cancellationPayload);
+    assert.equal(user.role, "admin");
+    cancellationEvent.status = "cancelled";
+    cancellationEvent.cancellationRecord = {
+      actor: user._id,
+      reason: input.reason,
+      festivalAt: festivalClock,
+      eventCode: cancellationEvent.eventCode,
+      title: cancellationEvent.title,
+      idempotencyKey: input.idempotencyKey,
+    };
+    return {
+      event: cancellationEvent,
+      festivalClock,
+      replayed: false,
+    };
+  };
   const cancelResponse = await request(
-    `/api/events/${cancelled.body.event._id}/cancel`,
-    { user: organizer, method: "POST", body: {} },
+    `/api/events/${cancellationTarget.body.event._id}/cancel`,
+    { user: admin, method: "POST", body: cancellationPayload },
   );
   assert.equal(cancelResponse.status, 200);
-  assert.equal((await cancelResponse.json()).event.state, "Closed");
+  const cancellationBody = await cancelResponse.json();
+  assert.equal(cancellationBody.event.state, "Closed");
+  assert.equal(cancellationBody.replayed, false);
+  eventCancellationService.cancelEvent = originalCancelEvent;
+
+  const publicCancellation = await request(
+    `/api/events/${cancellationTarget.body.event._id}`,
+  );
+  assert.equal(publicCancellation.status, 200);
+  const publicEvent = (await publicCancellation.json()).event;
+  assert.equal(publicEvent.cancellationRecord.reason, cancellationPayload.reason);
+  assert.equal(publicEvent.cancellationRecord.actor, undefined);
+  assert.equal(publicEvent.cancellationRecord.idempotencyKey, undefined);
+  const cancellationRetry = await request(
+    `/api/events/${cancellationTarget.body.event._id}/cancel`,
+    { user: admin, method: "POST", body: cancellationPayload },
+  );
+  assert.equal(cancellationRetry.status, 200);
+  assert.equal((await cancellationRetry.json()).replayed, true);
+  const changedCancellationRetry = await request(
+    `/api/events/${cancellationTarget.body.event._id}/cancel`,
+    {
+      user: admin,
+      method: "POST",
+      body: { ...cancellationPayload, reason: "Changed after cancellation" },
+    },
+  );
+  assert.equal(changedCancellationRetry.status, 409);
+  const editCancelled = await request(
+    `/api/events/${cancellationTarget.body.event._id}`,
+    {
+      user: organizer,
+      method: "PATCH",
+      body: { title: "Reopened event" },
+    },
+  );
+  assert.equal(editCancelled.status, 409);
+  const deleteCancelled = await request(
+    `/api/events/${cancellationTarget.body.event._id}`,
+    { user: organizer, method: "DELETE" },
+  );
+  assert.equal(deleteCancelled.status, 409);
 
   const adminCreate = await createEvent(
     admin,
@@ -627,6 +725,78 @@ test("event CRUD is owner-scoped and publishing transitions lock dates", async (
     ).status,
     403,
   );
+});
+
+test("events with active judge assignments cannot be deleted", async () => {
+  const startsAt = new Date(festivalClock.getTime() + 2 * 60 * 60 * 1000);
+  const endsAt = new Date(startsAt.getTime() + 60 * 60 * 1000);
+  const { response, body } = await createEvent(
+    organizer,
+    "Assigned Competition",
+    startsAt,
+    endsAt,
+    "Competition",
+  );
+  assert.equal(response.status, 201);
+  activeJudgeAssignments.push({
+    event: body.event._id,
+    state: "active",
+  });
+
+  const deleted = await request(`/api/events/${body.event._id}`, {
+    user: organizer,
+    method: "DELETE",
+  });
+  assert.equal(deleted.status, 409);
+  assert.equal(
+    (await request(`/api/events/${body.event._id}`, { user: organizer })).status,
+    200,
+  );
+  activeJudgeAssignments.length = 0;
+});
+
+test("scheduled event allocations cannot be deleted or invalidated by edits", async () => {
+  const event = makeEvent({
+    eventCode: eventCode(90),
+    title: "Scheduled History",
+    startsAt: new Date("2027-06-01T04:00:00.000Z"),
+    endsAt: new Date("2027-06-02T04:00:00.000Z"),
+    createdBy: organizer.id,
+    status: "draft",
+  });
+  event.programState = "scheduled";
+  event.venueRef = new mongoose.Types.ObjectId();
+  event.programDay = "2027-07-01";
+  event.sessionStartsAt = new Date("2027-07-01T04:00:00.000Z");
+  event.sessionEndsAt = new Date("2027-07-01T05:00:00.000Z");
+  event.scheduleVersion = 1;
+  records.push(event);
+
+  const capacityChange = await request(`/api/events/${event.id}`, {
+    user: organizer,
+    method: "PATCH",
+    body: { capacity: 12 },
+  });
+  assert.equal(capacityChange.status, 409);
+  const formatChange = await request(`/api/events/${event.id}`, {
+    user: organizer,
+    method: "PATCH",
+    body: { format: "Competition" },
+  });
+  assert.equal(formatChange.status, 409);
+  const legacyVenueChange = await request(`/api/events/${event.id}`, {
+    user: organizer,
+    method: "PATCH",
+    body: { venue: "Another Hall" },
+  });
+  assert.equal(legacyVenueChange.status, 409);
+
+  const deletion = await request(`/api/events/${event.id}`, {
+    user: organizer,
+    method: "DELETE",
+  });
+  assert.equal(deletion.status, 409);
+  assert.ok(records.some((record) => record.id === event.id));
 });
 
 test("published workshop overlap limits include future events and exempt competitions", async () => {

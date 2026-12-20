@@ -6,7 +6,7 @@ import Card from '../components/Card.jsx'
 import PageHeader from '../components/PageHeader.jsx'
 import StatusBadge from '../components/StatusBadge.jsx'
 import useAuth from '../contexts/useAuth.js'
-import { fetchEvent } from '../services/events.js'
+import { cancelEvent, fetchEvent } from '../services/events.js'
 import {
   fetchMyEntries,
   fetchMyTeams,
@@ -29,6 +29,8 @@ function EventDetailsPage() {
   const [actionBusy, setActionBusy] = useState(false)
   const [actionMessage, setActionMessage] = useState('')
   const [actionError, setActionError] = useState('')
+  const [cancellationReason, setCancellationReason] = useState('')
+  const [cancellationKey, setCancellationKey] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -115,7 +117,7 @@ function EventDetailsPage() {
   }
 
   async function handleWithdraw() {
-    if (!existingEntry || !window.confirm(`Withdraw your entry for ${event.eventCode}?`)) return
+    if (!existingEntry || !window.confirm(`Withdraw your entry for ${event.eventCode}? Voluntary withdrawal refunds 70% of verified payments; pending submissions and any outstanding invoice balance will be voided.`)) return
     setActionBusy(true)
     setActionError('')
     setActionMessage('')
@@ -135,6 +137,38 @@ function EventDetailsPage() {
       setActionError(
         requestError.response?.data?.error?.message ||
           'Unable to withdraw your entry.',
+      )
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  async function handleCancelEvent(submitEvent) {
+    submitEvent.preventDefault()
+    if (
+      !window.confirm(
+        `Permanently cancel ${event.eventCode}? This action cannot be undone.`,
+      )
+    ) {
+      return
+    }
+    setActionBusy(true)
+    setActionError('')
+    setActionMessage('')
+    const idempotencyKey = cancellationKey || crypto.randomUUID()
+    setCancellationKey(idempotencyKey)
+    try {
+      const updatedEvent = await cancelEvent(eventId, {
+        reason: cancellationReason,
+        idempotencyKey,
+      })
+      setEvent(updatedEvent)
+      setRegistrationSummary(null)
+      setActionMessage('The event was cancelled and its entrants have been notified.')
+    } catch (requestError) {
+      setActionError(
+        requestError.response?.data?.error?.message ||
+          'Unable to cancel this event.',
       )
     } finally {
       setActionBusy(false)
@@ -180,8 +214,62 @@ function EventDetailsPage() {
         eyebrow={`${event.eventCode} · ${event.format}`}
         title={event.title}
         description={event.description}
-        actions={<StatusBadge state={event.state} />}
+        actions={<StatusBadge state={event.status === 'cancelled' ? 'Cancelled' : event.state} />}
       />
+      {event.status === 'cancelled' && event.cancellationRecord && (
+        <Card className="mb-5 border border-rose-200 bg-rose-50 p-5" role="status">
+          <h2 className="font-bold text-rose-900">Event cancelled</h2>
+          <p className="mt-2 text-sm leading-6 text-rose-900">
+            {event.cancellationRecord.reason}
+          </p>
+          <p className="mt-2 text-xs text-rose-800">
+            Recorded {formatKarachiDate(event.cancellationRecord.festivalAt)} Pakistan time.
+          </p>
+          {actionMessage && (
+            <p className="mt-3 text-sm font-medium text-emerald-800" role="status">
+              {actionMessage}
+            </p>
+          )}
+        </Card>
+      )}
+      {user?.role === 'admin' &&
+        event.status === 'published' &&
+        event.attendanceState === 'not_open' && (
+          <Card className="mb-5 border border-amber-200 p-5">
+            <h2 className="font-bold text-navy-950">Cancel this event</h2>
+            <p className="mt-1 text-sm leading-6 text-slate-600">
+              Cancellation is permanent. Active entries will be withdrawn, pending invitations and payments will be voided, and verified payments become refundable.
+            </p>
+            <form className="mt-4 space-y-3" onSubmit={handleCancelEvent}>
+              <label className="block text-sm font-medium text-slate-700" htmlFor="event-cancellation-reason">
+                Reason
+                <textarea
+                  className="mt-2 min-h-24 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  id="event-cancellation-reason"
+                  maxLength={500}
+                  minLength={5}
+                  onChange={(change) => {
+                    setCancellationReason(change.target.value)
+                    setCancellationKey('')
+                  }}
+                  required
+                  value={cancellationReason}
+                />
+              </label>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  disabled={actionBusy || cancellationReason.trim().length < 5}
+                  type="submit"
+                  variant="danger"
+                >
+                  {actionBusy ? 'Cancelling…' : 'Cancel event permanently'}
+                </Button>
+                {actionMessage && <p className="text-sm text-emerald-700" role="status">{actionMessage}</p>}
+              </div>
+              {actionError && <p className="text-sm text-rose-700" role="alert">{actionError}</p>}
+            </form>
+          </Card>
+        )}
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(16rem,0.8fr)]">
         <Card className="p-6 sm:p-8">
           <h2 className="text-lg font-bold text-navy-950">Event information</h2>
@@ -206,7 +294,21 @@ function EventDetailsPage() {
               <dt className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
                 <MapPin size={15} aria-hidden="true" /> Venue
               </dt>
-              <dd className="mt-2 font-semibold text-navy-950">{event.venue}</dd>
+              <dd className="mt-2 font-semibold text-navy-950">
+                {event.programState === 'scheduled'
+                  ? `${event.venueRef?.code ? `${event.venueRef.code} · ` : ''}${event.venueRef?.name || 'Venue unavailable'}`
+                  : 'Unscheduled'}
+              </dd>
+            </div>
+            <div>
+              <dt className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <CalendarDays size={15} aria-hidden="true" /> Festival session
+              </dt>
+              <dd className="mt-2 font-semibold text-navy-950">
+                {event.programState === 'scheduled'
+                  ? `${formatKarachiDate(event.sessionStartsAt)} – ${formatKarachiDate(event.sessionEndsAt)}`
+                  : 'Unscheduled'}
+              </dd>
             </div>
             <div>
               <dt className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">

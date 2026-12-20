@@ -14,6 +14,20 @@ export async function fetchMyEntries() {
   return data
 }
 
+export async function fetchEntryStatement(entryId) {
+  const { data } = await api.get(`/entries/${entryId}/statement`)
+  return data.statement
+}
+
+export async function submitEntryPayment(entryId, { reference, idempotencyKey }) {
+  const { data } = await api.post(`/entries/${entryId}/payments`, {
+    reference,
+    idempotencyKey,
+  })
+  announceNotificationChange()
+  return data.paymentSubmission
+}
+
 export async function registerForEvent(eventId, values = {}) {
   const { data } = await api.post(`/events/${eventId}/entries`, values)
   announceNotificationChange()
@@ -25,7 +39,7 @@ export async function withdrawEntry(entryId, reason) {
     ...(reason ? { reason } : {}),
   })
   announceNotificationChange()
-  return data.entry
+  return data
 }
 
 export async function fetchMyTeams() {

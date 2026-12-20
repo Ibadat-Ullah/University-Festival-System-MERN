@@ -100,6 +100,26 @@ async function requireEditableTeam(team, session) {
   return event;
 }
 
+async function lockOpenCompetition(event, session) {
+  const settings = await FestivalSettings.findOne({}).session(session);
+  if (!settings?.festivalClock || !isRegistrationOpen(event, settings)) {
+    throw new ApiError(409, "Competition registration is not open");
+  }
+  const result = await Event.updateOne(
+    {
+      _id: event._id,
+      status: "published",
+      startsAt: { $lte: settings.festivalClock },
+      endsAt: { $gt: settings.festivalClock },
+    },
+    { $inc: { registrationLockVersion: 1 } },
+    { session, timestamps: false },
+  );
+  if (result.matchedCount !== 1) {
+    throw new ApiError(409, "Competition changed; reload and retry");
+  }
+}
+
 async function requireTeam(teamId, session) {
   const team = await Team.findById(teamId).session(session);
   if (!team) throw new ApiError(404, "Team was not found");
@@ -328,6 +348,7 @@ async function inviteMember(teamId, input, user) {
     const team = await requireTeam(teamId, session);
     requireCaptain(team, user);
     const event = await requireEditableTeam(team, session);
+    await lockOpenCompetition(event, session);
     if (team.members.length >= maximumTeamSize) {
       throw new ApiError(409, "The team already has the maximum of four members");
     }

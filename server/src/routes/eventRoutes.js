@@ -1,5 +1,7 @@
 const express = require("express");
 const eventController = require("../controllers/eventController");
+const programController = require("../controllers/programController");
+const judgeController = require("../controllers/judgeController");
 const { loadUser, requireRoles } = require("../middleware/auth");
 
 const router = express.Router();
@@ -20,6 +22,26 @@ router.get(
   "/:id/entries",
   requireRoles("organizer"),
   eventController.getOwnedEventEntries,
+);
+router.get(
+  "/:id/allocation",
+  requireRoles("organizer"),
+  programController.getCurrentAllocation,
+);
+router.put(
+  "/:id/allocation",
+  requireRoles("organizer"),
+  programController.scheduleEvent,
+);
+router.get(
+  "/:id/judges",
+  requireRoles("organizer"),
+  judgeController.getEventJudges,
+);
+router.put(
+  "/:id/judges",
+  requireRoles("organizer"),
+  judgeController.updateEventJudges,
 );
 router.get("/:id", eventController.getEvent);
 router.post(
@@ -45,7 +67,7 @@ router.post(
 );
 router.post(
   "/:id/cancel",
-  requireRoles("organizer"),
+  requireRoles("admin"),
   eventController.cancelEvent,
 );
 router.delete(
